@@ -110,6 +110,7 @@ func TestTokenCacheErrorDoesNotEchoHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	_, err := tokenCacheDir()
 	if err == nil || strings.Contains(err.Error(), canary) {
 		t.Fatalf("error = %v", err)

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"net/http"
@@ -758,4 +759,31 @@ func TestLoadConfigRelativePathDoesNotAlterINIReason(t *testing.T) {
 	if !errors.Is(err, ErrInvalidConfig) || !strings.Contains(err.Error(), "config file:2: line has no '='") {
 		t.Fatalf("error=%v", err)
 	}
+}
+
+func TestLoadConfigLongLinePreservesSentinelWithoutPath(t *testing.T) {
+	const canary = "distinctiveSecretCanary"
+	path := filepath.Join(t.TempDir(), canary)
+	writeFile(t, path, "[default]\n"+strings.Repeat("x", 128*1024), 0o600)
+	_, err := loadConfigFile(fileSource{path: path, explicit: true})
+	if !errors.Is(err, ErrInvalidConfig) || !errors.Is(err, bufio.ErrTooLong) {
+		t.Fatalf("error = %v", err)
+	}
+	var check func(error)
+	check = func(cause error) {
+		if cause == nil {
+			return
+		}
+		if strings.Contains(cause.Error(), canary) {
+			t.Fatalf("path leaked in error chain: %v", cause)
+		}
+		if multi, ok := cause.(interface{ Unwrap() []error }); ok {
+			for _, child := range multi.Unwrap() {
+				check(child)
+			}
+		} else {
+			check(errors.Unwrap(cause))
+		}
+	}
+	check(err)
 }

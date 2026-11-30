@@ -207,7 +207,7 @@ func loadIniFile(src fileSource, sentinelErr error, checkMode bool) (ini.File, e
 
 	parsed, err := ini.Parse(source, safeConfigReader{f})
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s", sentinelErr, err.Error())
+		return nil, fmt.Errorf("%w: %w", sentinelErr, err)
 	}
 	return parsed, nil
 }
