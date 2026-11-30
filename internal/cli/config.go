@@ -110,10 +110,10 @@ func tokenCacheDir() (string, error) {
 		// directory surface the error instead of guessing here.
 		return dir, nil //nolint:nilerr // deliberately deferred to the SDK, see comment above
 	case !info.IsDir():
-		return "", fmt.Errorf("%w: %s exists and is not a directory", vngcloud.ErrInvalidConfig, dir)
+		return "", fmt.Errorf("%w: token cache exists and is not a directory", vngcloud.ErrInvalidConfig)
 	}
 	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
-		return "", fmt.Errorf("%w: %s is accessible by group or others; chmod 700", vngcloud.ErrInvalidConfig, dir)
+		return "", fmt.Errorf("%w: token cache is accessible by group or others; chmod 700", vngcloud.ErrInvalidConfig)
 	}
 	return dir, nil
 }

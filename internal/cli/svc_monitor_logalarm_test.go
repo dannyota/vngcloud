@@ -186,8 +186,8 @@ func TestMonitorCreateLogAlarmCLIInputJSONRejectsUnknownField(t *testing.T) {
 	if got := exitCode(err); got != 2 {
 		t.Fatalf("exitCode = %d, want 2 (stderr=%s)", got, stderr.String())
 	}
-	if !strings.Contains(err.Error(), `"Bogus"`) {
-		t.Fatalf("error = %q, want it to name the unknown field", err.Error())
+	if strings.Contains(err.Error(), `"Bogus"`) || !strings.Contains(err.Error(), "supported fields") {
+		t.Fatalf("error = %q, want unknown field withheld", err.Error())
 	}
 	if n := fixture.requestCount(); n != 0 {
 		t.Fatalf("requestCount = %d, want 0", n)

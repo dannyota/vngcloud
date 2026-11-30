@@ -35,7 +35,7 @@ var validOutputFormats = map[string]bool{outputJSON: true, outputTable: true, ou
 // one redaction pass ahead of it covers every combination.
 func renderOutput(w io.Writer, format, query string, out any, writeSucceeded bool) error {
 	if !validOutputFormats[format] {
-		return newUsageError("--output must be json, table, or text, got %q", format)
+		return newUsageError("--output must be json, table, or text")
 	}
 
 	redactMaps(reflect.ValueOf(out))

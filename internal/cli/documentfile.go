@@ -50,26 +50,26 @@ type policyDocument struct {
 func readPolicyDocumentFile(path string) ([]iam.Statement, error) {
 	f, err := openRegularFileNonBlocking(path)
 	if err != nil {
-		return nil, newUsageError("--%s %q: %s", policyDocumentFlagName, path, err)
+		return nil, newUsageError("--%s must name a readable file containing a valid policy JSON document", policyDocumentFlagName)
 	}
 	defer func() { _ = f.Close() }()
 
 	st, err := f.Stat()
 	if err != nil {
-		return nil, newUsageError("--%s %q: %s", policyDocumentFlagName, path, err)
+		return nil, newUsageError("--%s must name a readable file containing a valid policy JSON document", policyDocumentFlagName)
 	}
 	if !st.Mode().IsRegular() {
-		return nil, newUsageError("--%s %q is not a regular file", policyDocumentFlagName, path)
+		return nil, newUsageError("--%s must name a regular file", policyDocumentFlagName)
 	}
 
 	data, err := readAllLimited(f, maxPolicyDocumentFileSize)
 	if err != nil {
-		return nil, newUsageError("--%s %q: %s", policyDocumentFlagName, path, err)
+		return nil, newUsageError("--%s must name a readable file containing a valid policy JSON document", policyDocumentFlagName)
 	}
 
 	var doc policyDocument
 	if err := decodeExactlyOneJSONObject(data, &doc); err != nil {
-		return nil, newUsageError("--%s %q: %s", policyDocumentFlagName, path, err)
+		return nil, newUsageError("--%s must name a readable file containing a valid policy JSON document", policyDocumentFlagName)
 	}
 	return doc.Statements, nil
 }

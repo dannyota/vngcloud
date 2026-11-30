@@ -1,10 +1,11 @@
 package cli
 
 import (
-	"fmt"
 	"io"
+	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"danny.vn/vngcloud"
 )
@@ -99,15 +100,31 @@ func newRootCmd(stdin io.Reader, stdout, stderr io.Writer) *cobra.Command {
 
 // flagErrorFunc turns cobra's own flag-parsing errors into usageError, so
 // they classify and exit exactly like every other usage mistake.
-func flagErrorFunc(_ *cobra.Command, err error) error {
-	return usageError{msg: err.Error()}
+func flagErrorFunc(cmd *cobra.Command, err error) error {
+	message := err.Error()
+	if name, ok := strings.CutPrefix(message, "unknown flag: "); ok {
+		name, _, _ = strings.Cut(name, "=")
+		return newUsageError("%s: unknown flag: %s", cmd.CommandPath(), name)
+	}
+	for _, flags := range []interface{ VisitAll(func(*pflag.Flag)) }{cmd.Flags(), cmd.InheritedFlags()} {
+		var found *pflag.Flag
+		flags.VisitAll(func(flag *pflag.Flag) {
+			if strings.Contains(message, `"--`+flag.Name+`" flag`) {
+				found = flag
+			}
+		})
+		if found != nil {
+			return newUsageError("%s: --%s must be a valid %s", cmd.CommandPath(), found.Name, found.Value.Type())
+		}
+	}
+	return newUsageError("%s: invalid flag or flag value", cmd.CommandPath())
 }
 
 // noArgs is cobra.NoArgs wrapped so its error is a usageError. Every leaf
 // operation command uses this as its Args validator.
 func noArgs(cmd *cobra.Command, args []string) error {
 	if err := cobra.NoArgs(cmd, args); err != nil {
-		return usageError{msg: err.Error()}
+		return newUsageError("%s accepts no arguments", cmd.CommandPath())
 	}
 	return nil
 }
@@ -130,5 +147,5 @@ func parentArgs(cmd *cobra.Command, args []string) error {
 	if len(args) == 0 {
 		return nil
 	}
-	return usageError{msg: fmt.Sprintf("unknown command %q for %q", args[0], cmd.CommandPath())}
+	return usageError{msg: cmd.CommandPath() + ": unknown command"}
 }

@@ -65,13 +65,16 @@ func ensureParentDir(path string, explicit bool) error {
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		if explicit {
-			return fmt.Errorf("%w: %s: parent directory does not exist", vngcloud.ErrInvalidConfig, path)
+			return fmt.Errorf("%w: config file parent directory does not exist", vngcloud.ErrInvalidConfig)
 		}
-		return os.MkdirAll(dir, 0o700)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return fmt.Errorf("%w: cannot create config file parent directory", vngcloud.ErrInvalidConfig)
+		}
+		return nil
 	case err != nil:
-		return fmt.Errorf("%w: %s: %w", vngcloud.ErrInvalidConfig, path, err)
+		return fmt.Errorf("%w: cannot access config file parent directory", vngcloud.ErrInvalidConfig)
 	case !info.IsDir():
-		return fmt.Errorf("%w: %s is not a directory", vngcloud.ErrInvalidConfig, dir)
+		return fmt.Errorf("%w: config file parent is not a directory", vngcloud.ErrInvalidConfig)
 	}
 	return nil
 }
@@ -100,7 +103,7 @@ func loadForEdit(path string) (writeTarget, error) {
 	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
 		resolved, everr := filepath.EvalSymlinks(path)
 		if everr != nil {
-			return writeTarget{}, fmt.Errorf("%w: %s is a dangling symlink", vngcloud.ErrInvalidConfig, path)
+			return writeTarget{}, fmt.Errorf("%w: config file is a dangling symlink", vngcloud.ErrInvalidConfig)
 		}
 		renamePath = resolved
 	}
@@ -113,20 +116,20 @@ func loadResolvedForEdit(renamePath string) (writeTarget, error) {
 		return writeTarget{renamePath: renamePath, dir: filepath.Dir(renamePath)}, nil
 	}
 	if err != nil {
-		return writeTarget{}, fmt.Errorf("%w: %s: %w", vngcloud.ErrInvalidConfig, renamePath, err)
+		return writeTarget{}, fmt.Errorf("%w: cannot read config file", vngcloud.ErrInvalidConfig)
 	}
 	defer func() { _ = f.Close() }()
 
 	st, err := f.Stat()
 	if err != nil {
-		return writeTarget{}, fmt.Errorf("%w: %s: %w", vngcloud.ErrInvalidConfig, renamePath, err)
+		return writeTarget{}, fmt.Errorf("%w: cannot read config file", vngcloud.ErrInvalidConfig)
 	}
 	if !st.Mode().IsRegular() {
-		return writeTarget{}, fmt.Errorf("%w: %s is not a regular file", vngcloud.ErrInvalidConfig, renamePath)
+		return writeTarget{}, fmt.Errorf("%w: config file is not a regular file", vngcloud.ErrInvalidConfig)
 	}
 	content, err := readAllLimited(f, maxConfigureFileSize)
 	if err != nil {
-		return writeTarget{}, fmt.Errorf("%w: %s: %w", vngcloud.ErrInvalidConfig, renamePath, err)
+		return writeTarget{}, fmt.Errorf("%w: cannot read config file", vngcloud.ErrInvalidConfig)
 	}
 	return writeTarget{renamePath: renamePath, dir: filepath.Dir(renamePath), content: content}, nil
 }
@@ -163,7 +166,7 @@ func readAllLimited(f *os.File, limit int64) ([]byte, error) {
 func writeAtomic(ctx context.Context, target writeTarget, content []byte, beforeRename func() error) error {
 	tmp, err := os.CreateTemp(target.dir, ".vngcloud-configure-*")
 	if err != nil {
-		return fmt.Errorf("%w: %s: %w", vngcloud.ErrInvalidConfig, target.dir, err)
+		return fmt.Errorf("%w: cannot create temporary config file", vngcloud.ErrInvalidConfig)
 	}
 	name := tmp.Name()
 	committed := false
@@ -175,17 +178,17 @@ func writeAtomic(ctx context.Context, target writeTarget, content []byte, before
 
 	if _, err := tmp.Write(content); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("%w: %s: %w", vngcloud.ErrInvalidConfig, target.renamePath, err)
+		return fmt.Errorf("%w: cannot write config file", vngcloud.ErrInvalidConfig)
 	}
 	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("%w: %s: %w", vngcloud.ErrInvalidConfig, target.renamePath, err)
+		return fmt.Errorf("%w: cannot write config file", vngcloud.ErrInvalidConfig)
 	}
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("%w: %s: %w", vngcloud.ErrInvalidConfig, target.renamePath, err)
+		return fmt.Errorf("%w: cannot write config file", vngcloud.ErrInvalidConfig)
 	}
 	if err := os.Chmod(name, 0o600); err != nil {
-		return fmt.Errorf("%w: %s: %w", vngcloud.ErrInvalidConfig, target.renamePath, err)
+		return fmt.Errorf("%w: cannot write config file", vngcloud.ErrInvalidConfig)
 	}
 	var guardErr error
 	err = renameConfigFile(ctx, name, target.renamePath, func() error {
@@ -196,7 +199,7 @@ func writeAtomic(ctx context.Context, target writeTarget, content []byte, before
 		return guardErr
 	}
 	if err != nil {
-		return fmt.Errorf("%w: %s: %w", vngcloud.ErrInvalidConfig, target.renamePath, err)
+		return fmt.Errorf("%w: cannot write config file", vngcloud.ErrInvalidConfig)
 	}
 	committed = true
 	return nil
@@ -380,20 +383,30 @@ func configureTarget(envVar, defaultName string) (string, string, error) {
 	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
 		renamePath, err = filepath.EvalSymlinks(path)
 		if err != nil {
-			return "", "", fmt.Errorf("%w: %s is a dangling symlink", vngcloud.ErrInvalidConfig, path)
+			return "", "", fmt.Errorf("%w: config file is a dangling symlink", vngcloud.ErrInvalidConfig)
 		}
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", "", err
+		return "", "", fmt.Errorf("%w: cannot access config file", vngcloud.ErrInvalidConfig)
 	}
 	dir, err := filepath.EvalSymlinks(filepath.Dir(renamePath))
 	if err != nil {
-		return "", "", err
+		return "", "", fmt.Errorf("%w: cannot resolve config file parent", vngcloud.ErrInvalidConfig)
 	}
 	resolved, err := filepath.Abs(filepath.Join(dir, filepath.Base(renamePath)))
 	if err != nil {
 		return "", "", err
 	}
 	return resolved, resolved + ".lock", nil
+}
+
+func safeConfigLockError(err error) error {
+	if errors.Is(err, context.Canceled) {
+		return context.Canceled
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return context.DeadlineExceeded
+	}
+	return fmt.Errorf("%w: cannot lock config file", vngcloud.ErrInvalidConfig)
 }
 
 func applyConfigureValues(ctx context.Context, flags *globalFlags, values map[string]string) error {
@@ -435,12 +448,12 @@ func applyConfigureValues(ctx context.Context, flags *globalFlags, values map[st
 	for _, path := range locks {
 		f, err := openConfigLock(ctx, path)
 		if err != nil {
-			return err
+			return safeConfigLockError(err)
 		}
 		files = append(files, f)
 		info, err := f.Stat()
 		if err != nil {
-			return err
+			return safeConfigLockError(err)
 		}
 		duplicate := false
 		for _, previous := range infos {
@@ -456,14 +469,14 @@ func applyConfigureValues(ctx context.Context, flags *globalFlags, values map[st
 	}
 	for _, f := range files {
 		if err := f.Close(); err != nil {
-			return err
+			return safeConfigLockError(err)
 		}
 	}
 	files = nil
 	for _, path := range unique {
 		unlock, err := acquireConfigLock(ctx, path)
 		if err != nil {
-			return err
+			return safeConfigLockError(err)
 		}
 		defer unlock()
 	}
@@ -477,7 +490,7 @@ func applyConfigureValues(ctx context.Context, flags *globalFlags, values map[st
 				return err
 			}
 			profile := resolvedProfileName(flags)
-			return refuseConfigureReadOnlyValue(profile, readINIValue(target.content, configSectionName(profile), "read_only"))
+			return refuseConfigureReadOnlyValue(readINIValue(target.content, configSectionName(profile), "read_only"))
 		}
 		return refuseConfigureProfileWrite(flags)
 	}

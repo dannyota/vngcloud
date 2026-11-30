@@ -514,7 +514,7 @@ func runOp[C any](ctx context.Context, e *env, cmd *cobra.Command, serviceName s
 		return err
 	}
 	if e.flags.output != "" && !validOutputFormats[e.flags.output] {
-		return newUsageError("--output must be json, table, or text, got %q", e.flags.output)
+		return newUsageError("--output must be json, table, or text")
 	}
 
 	if op.kind == kindWrite {
@@ -534,7 +534,7 @@ func runOp[C any](ctx context.Context, e *env, cmd *cobra.Command, serviceName s
 	}
 	format := resolveOutput(e.flags, cfg)
 	if !validOutputFormats[format] {
-		return newUsageError("--output must be json, table, or text, got %q", format)
+		return newUsageError("--output must be json, table, or text")
 	}
 
 	if op.kind == kindWrite {

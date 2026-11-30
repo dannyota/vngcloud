@@ -15,7 +15,7 @@ func compileQuery(expr string) (*jmespath.JMESPath, error) {
 	}
 	jp, err := jmespath.Compile(expr)
 	if err != nil {
-		return nil, newUsageError("--query: %s", err)
+		return nil, newUsageError("--query is not a valid JMESPath expression")
 	}
 	return jp, nil
 }

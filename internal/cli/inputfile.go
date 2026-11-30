@@ -26,27 +26,27 @@ const maxInputFileSize = 64 * 1024
 func readInputFile(flagName, path string) (string, error) {
 	f, err := openRegularFileNonBlocking(path)
 	if err != nil {
-		return "", newUsageError("--%s: %s", flagName, err)
+		return "", newUsageError("--%s must name a readable regular file", flagName)
 	}
 	defer func() { _ = f.Close() }()
 
 	info, err := f.Stat()
 	if err != nil {
-		return "", newUsageError("--%s: %s: %s", flagName, path, err)
+		return "", newUsageError("--%s must name a readable regular file", flagName)
 	}
 	if !info.Mode().IsRegular() {
-		return "", newUsageError("--%s: %s is not a regular file", flagName, path)
+		return "", newUsageError("--%s is not a regular file", flagName)
 	}
 
 	data, err := io.ReadAll(io.LimitReader(f, maxInputFileSize+1))
 	if err != nil {
-		return "", newUsageError("--%s: %s: %s", flagName, path, err)
+		return "", newUsageError("--%s must name a readable regular file", flagName)
 	}
 	if len(data) > maxInputFileSize {
-		return "", newUsageError("--%s: %s is larger than %d bytes", flagName, path, maxInputFileSize)
+		return "", newUsageError("--%s file is larger than %d bytes", flagName, maxInputFileSize)
 	}
 	if len(data) == 0 {
-		return "", newUsageError("--%s: %s is empty", flagName, path)
+		return "", newUsageError("--%s file is empty", flagName)
 	}
 	return string(data), nil
 }

@@ -28,7 +28,7 @@ func readOnlyPreConfig(flags *globalFlags) (on bool, source string, err error) {
 	value := os.Getenv(envReadOnly)
 	on, ok := parseOnOff(value)
 	if !ok {
-		return false, "", fmt.Errorf("%w: %s must be 1, true, 0, false, or empty, got %q", vngcloud.ErrInvalidConfig, envReadOnly, value)
+		return false, "", fmt.Errorf("%w: %s must be 1, true, 0, false, or empty", vngcloud.ErrInvalidConfig, envReadOnly)
 	}
 	if on {
 		return true, envReadOnly, nil
@@ -44,13 +44,13 @@ func readOnlyFromProfile(cfg vngcloud.Config, profileName string) (on bool, sour
 	return readOnlyProfileValue(cfg.ProfileSetting("read_only"), profileName)
 }
 
-func readOnlyProfileValue(value, profileName string) (on bool, source string, err error) {
+func readOnlyProfileValue(value, _ string) (on bool, source string, err error) {
 	on, ok := parseOnOff(value)
 	if !ok {
-		return false, "", fmt.Errorf("%w: read_only in profile %q must be 1, true, 0, false, or empty, got %q", vngcloud.ErrInvalidConfig, profileName, value)
+		return false, "", fmt.Errorf("%w: read_only in profile must be 1, true, 0, false, or empty", vngcloud.ErrInvalidConfig)
 	}
 	if on {
-		return true, fmt.Sprintf("read_only in profile %q", profileName), nil
+		return true, "read_only in profile", nil
 	}
 	return false, "", nil
 }

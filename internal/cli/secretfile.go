@@ -42,19 +42,19 @@ func checkSecretFilePath(path string) error {
 		return newUsageError("--%s is required", secretFileFlagName)
 	}
 	if _, err := os.Lstat(path); err == nil {
-		return newUsageError("--%s %q already exists; refusing to overwrite it", secretFileFlagName, path)
+		return newUsageError("--%s must name a new file; refusing to overwrite it", secretFileFlagName)
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return newUsageError("--%s %q: %s", secretFileFlagName, path, err)
+		return newUsageError("--%s must name a writable new file", secretFileFlagName)
 	}
 	dir := filepath.Dir(path)
 	info, err := os.Stat(dir)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		return newUsageError("--%s %q: parent directory does not exist", secretFileFlagName, path)
+		return newUsageError("--%s parent directory does not exist", secretFileFlagName)
 	case err != nil:
-		return newUsageError("--%s %q: %s", secretFileFlagName, path, err)
+		return newUsageError("--%s must name a writable new file", secretFileFlagName)
 	case !info.IsDir():
-		return newUsageError("--%s %q: parent path %s is not a directory", secretFileFlagName, path, dir)
+		return newUsageError("--%s parent path is not a directory", secretFileFlagName)
 	}
 	return nil
 }
@@ -108,12 +108,10 @@ type secretFileFailedError struct{ msg string }
 func (e secretFileFailedError) Error() string { return e.msg }
 
 // newSecretFileWriteFailed reports a --secret-file write failure after a
-// successful create, for the case where the cleanup delete of the new
-// resource itself succeeded: the resource is gone, so the message may
-// describe writeErr freely.
-func newSecretFileWriteFailed(resourceKind, resourceID string, writeErr error) error {
+// successful create when cleanup of the new resource succeeded.
+func newSecretFileWriteFailed(resourceKind, resourceID string, _ error) error {
 	return secretFileFailedError{msg: fmt.Sprintf(
-		"could not write --%s: %s; the new %s %s was deleted", secretFileFlagName, writeErr, resourceKind, resourceID)}
+		"could not write --%s; the new %s %s was deleted", secretFileFlagName, resourceKind, resourceID)}
 }
 
 // newSecretFileCleanupFailed reports a --secret-file write failure whose
@@ -151,8 +149,8 @@ func newSecretFileNoSecretRotated(resourceKind, resourceID, retryCommand string)
 // reset that cannot be undone: unlike a create, there is no new resource to
 // delete, and the old secret already stopped working, so the message tells
 // the caller to run retryCommand again for a fresh file instead.
-func newSecretFileResetFailed(resourceKind, resourceID, retryCommand string, writeErr error) error {
+func newSecretFileResetFailed(resourceKind, resourceID, retryCommand string, _ error) error {
 	return secretFileFailedError{msg: fmt.Sprintf(
-		"could not write --%s: %s; the %s %s secret was already reset and cannot be recovered here; run %s again",
-		secretFileFlagName, writeErr, resourceKind, resourceID, retryCommand)}
+		"could not write --%s; the %s %s secret was already reset and cannot be recovered here; run %s again",
+		secretFileFlagName, resourceKind, resourceID, retryCommand)}
 }

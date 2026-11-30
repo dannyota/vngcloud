@@ -63,8 +63,8 @@ func TestReadOnlyFromProfile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadConfig(agent): %v", err)
 	}
-	if on, source, err := readOnlyFromProfile(cfgAgent, "agent"); err != nil || !on || source != `read_only in profile "agent"` {
-		t.Fatalf("got (%v, %q, %v), want (true, read_only in profile \"agent\", nil)", on, source, err)
+	if on, source, err := readOnlyFromProfile(cfgAgent, "agent"); err != nil || !on || source != `read_only in profile` {
+		t.Fatalf("got (%v, %q, %v), want (true, read_only in profile, nil)", on, source, err)
 	}
 
 	cfgWriter, err := vngcloud.LoadConfig(context.Background(), vngcloud.WithProfile("writer"))
@@ -179,7 +179,7 @@ func TestReadOnlyProfileValue(t *testing.T) {
 		if on != tc.on || exitCode(err) != tc.code {
 			t.Fatalf("value=%q on=%v error=%v", tc.value, on, err)
 		}
-		if on && source != `read_only in profile "agent"` {
+		if on && source != `read_only in profile` {
 			t.Fatalf("source=%q", source)
 		}
 	}

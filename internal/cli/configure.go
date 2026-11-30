@@ -146,11 +146,11 @@ func validateConfigureValue(key, value string) error {
 		}
 	case "read_only":
 		if _, ok := parseOnOff(value); !ok {
-			return newUsageError("read_only must be 1, true, 0, false, or empty, got %q", value)
+			return newUsageError("read_only must be 1, true, 0, false, or empty")
 		}
 	case "output":
 		if value != "" && !validOutputFormats[value] {
-			return newUsageError("output must be json, table, or text, got %q", value)
+			return newUsageError("output must be json, table, or text")
 		}
 	case "vcdn_api_key":
 		// LoadConfig refuses such a key for every command, so a bad one
@@ -193,7 +193,7 @@ func runConfigureSet(ctx context.Context, e *env, key, value string) error {
 
 	meta, ok := configureKeys[key]
 	if !ok {
-		return newUsageError("unknown configure key %q", key)
+		return newUsageError("unknown configure key; use a supported key")
 	}
 
 	if meta.secret && value != "-" {
@@ -228,7 +228,7 @@ func runConfigureSet(ctx context.Context, e *env, key, value string) error {
 func runConfigureGet(e *env, key string) error {
 	meta, ok := configureKeys[key]
 	if !ok {
-		return newUsageError("unknown configure key %q", key)
+		return newUsageError("unknown configure key; use a supported key")
 	}
 	profile := resolvedProfileName(e.flags)
 	if err := validateProfileName(profile); err != nil {
@@ -494,16 +494,16 @@ func refuseConfigureProfileWrite(flags *globalFlags) error {
 	if err != nil {
 		return err
 	}
-	return refuseConfigureReadOnlyValue(profile, value)
+	return refuseConfigureReadOnlyValue(value)
 }
 
-func refuseConfigureReadOnlyValue(profile, value string) error {
+func refuseConfigureReadOnlyValue(value string) error {
 	on, valid := parseOnOff(value)
 	if !valid {
-		return fmt.Errorf("%w: read_only in profile %q must be 1, true, 0, false, or empty", vngcloud.ErrInvalidConfig, profile)
+		return fmt.Errorf("%w: read_only in profile must be 1, true, 0, false, or empty", vngcloud.ErrInvalidConfig)
 	}
 	if on {
-		return readOnlyError{source: fmt.Sprintf("read_only in profile %q", profile)}
+		return readOnlyError{source: "read_only in profile"}
 	}
 	return nil
 }

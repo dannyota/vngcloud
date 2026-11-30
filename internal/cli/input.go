@@ -45,7 +45,7 @@ func applyCLIInputJSON(raw string, target any, presence ...map[string]bool) erro
 	dec := json.NewDecoder(bytes.NewReader(data))
 	var fields map[string]json.RawMessage
 	if err := dec.Decode(&fields); err != nil {
-		return newUsageError("--cli-input-json: %s", err)
+		return newUsageError("--cli-input-json must be a valid JSON object with supported fields")
 	}
 	if err := rejectTrailingJSON(dec); err != nil {
 		return err
@@ -55,7 +55,7 @@ func applyCLIInputJSON(raw string, target any, presence ...map[string]bool) erro
 	secrets := secretFieldNames(target)
 	for key := range fields {
 		if !names[key] {
-			return newUsageError("--cli-input-json: %q is not a field of this operation's input", key)
+			return newUsageError("--cli-input-json must contain only supported fields")
 		}
 		// A vngcloud.Secret field is refused here regardless of how raw was
 		// given, inline or file://: flags.go already gives none of these
@@ -69,7 +69,7 @@ func applyCLIInputJSON(raw string, target any, presence ...map[string]bool) erro
 
 	body, err := json.Marshal(fields)
 	if err != nil {
-		return newUsageError("--cli-input-json: %s", err)
+		return newUsageError("--cli-input-json must be a valid JSON object with supported fields")
 	}
 	// Every top-level key in body is now known to match a field name of
 	// target exactly, so this final decode cannot fall back to
@@ -82,7 +82,7 @@ func applyCLIInputJSON(raw string, target any, presence ...map[string]bool) erro
 	finalDec := json.NewDecoder(bytes.NewReader(body))
 	finalDec.DisallowUnknownFields()
 	if err := finalDec.Decode(target); err != nil {
-		return newUsageError("--cli-input-json: %s", err)
+		return newUsageError("--cli-input-json must be a valid JSON object with supported fields")
 	}
 	if len(presence) > 0 {
 		for key, value := range fields {
@@ -103,7 +103,7 @@ func rejectTrailingJSON(dec *json.Decoder) error {
 	case err == nil:
 		return newUsageError("--cli-input-json: unexpected data after the JSON value")
 	default:
-		return newUsageError("--cli-input-json: unexpected data after the JSON value: %s", err)
+		return newUsageError("--cli-input-json: unexpected data after the JSON value")
 	}
 }
 
@@ -128,7 +128,7 @@ func cliInputJSONBytes(raw string) ([]byte, error) {
 
 	f, err := openRegularFileNonBlocking(path)
 	if err != nil {
-		return nil, newUsageError("--cli-input-json: %s", err)
+		return nil, newUsageError("--cli-input-json must be a valid JSON object with supported fields")
 	}
 	defer func() { _ = f.Close() }()
 
@@ -140,10 +140,10 @@ func cliInputJSONBytes(raw string) ([]byte, error) {
 	limited := io.LimitReader(f, maxCLIInputJSONSize+1)
 	data, err := io.ReadAll(limited)
 	if err != nil {
-		return nil, newUsageError("--cli-input-json: %s: %s", path, err)
+		return nil, newUsageError("--cli-input-json must name a readable regular file")
 	}
 	if len(data) > maxCLIInputJSONSize {
-		return nil, newUsageError("--cli-input-json: %s is larger than %d bytes", path, maxCLIInputJSONSize)
+		return nil, newUsageError("--cli-input-json file is larger than %d bytes", maxCLIInputJSONSize)
 	}
 	return data, nil
 }
