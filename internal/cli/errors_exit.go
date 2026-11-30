@@ -95,7 +95,7 @@ func exitCode(err error) int {
 	}
 	// vngcloud.ErrPriceAboveMax (and monitor.ErrPriceAboveMax, the same
 	// value) and vngcloud.ErrUnpriced also exit 1 here, through this default: a paid write's price
-	// guard returns it directly, before any request, never wrapped alongside
+	// guard returns it directly after the quote and before the order, never wrapped alongside
 	// a canceled context the way dns.ErrNotSettled can be, so it needs no
 	// earlier special-case check.
 	return 1

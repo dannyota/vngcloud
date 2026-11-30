@@ -69,7 +69,7 @@ const iamCreatePolicyNote = "Reads the caller and IAM actions. Refuses before th
 	"command.\n\n" + iamPolicyDocumentNote
 
 const iamUpdatePolicyNote = "Reads the caller, policy, IAM actions, and attachments. Refuses before the update, with error code ManagedPolicy when the policy is " +
-	"managed, and PrivilegedChange when its current or proposed statements grant an IAM write action, or it is " +
+	"managed, SelfChange when it affects the caller's own rights, and PrivilegedChange when its current or proposed statements grant an IAM write action, or it is " +
 	"attached to a protected principal or group; see the IAM design's guard rules. Sends a full PUT, filling any " +
 	"field left unset (Name, Description, Statements) from the policy's own current state first, so leaving out " +
 	"--document-file keeps the current statements rather than clearing them. The snapshot must explicitly " +
@@ -97,13 +97,13 @@ const iamUpdateGroupNote = "Changes no one's rights and has no guard beyond read
 	"reading the group first to fill Name when left unset, since the request requires a name either way; " +
 	"Description is sent only when set, and left as is otherwise."
 
-const iamDeleteGroupNote = "Reads the group members and policy attachments. Refuses before the delete, with error code ResourceInUse when the group has a " +
+const iamDeleteGroupNote = "Reads the caller identity, group members, and policy attachments. Refuses before the delete, with error code ResourceInUse when the group has a " +
 	"member or an attached policy, protected or not: removing it would silently take rights from whatever it " +
 	"is attached to. See the IAM design's guard rules."
 
 const iamGroupMembershipGuardNote = "Reads the caller, user, group memberships, and policies. Refuses before the mutation, with error code SelfChange when the user is " +
 	"the caller or the group is one the caller already belongs to, and PrivilegedChange when the user or the " +
-	"group otherwise holds a privileged policy; see the IAM design's guard rules. Neither guard has a flag or " +
+	"group otherwise holds a privileged policy or has a protected member; see the IAM design's guard rules. Neither guard has a flag or " +
 	"Input field that turns it off."
 
 var iamAddUserToGroupNote = iamGroupMembershipGuardNote
@@ -111,7 +111,7 @@ var iamRemoveUserFromGroupNote = iamGroupMembershipGuardNote
 
 const iamGroupPolicyAttachGuardNote = "Reads the caller, group membership, and policies. Refuses before the mutation, with error code SelfChange when the group is " +
 	"one the caller already belongs to, and PrivilegedChange when the policy grants an IAM write action or the " +
-	"group otherwise holds one; see the IAM design's guard rules. Neither guard has a flag or Input field that " +
+	"group otherwise holds one or has a protected member; see the IAM design's guard rules. Neither guard has a flag or Input field that " +
 	"turns it off."
 
 var iamAttachGroupPolicyNote = iamGroupPolicyAttachGuardNote

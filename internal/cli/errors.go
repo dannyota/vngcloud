@@ -99,7 +99,7 @@ const noCDNAPIKeyMessage = "no vCDN API key: pipe it to `vngcloud configure set 
 // on, a compute start-server, stop-server, reboot-server, or resize-server
 // read a server status that call does not act on, or a volume
 // resize-volume read a volume Status other than AVAILABLE or IN-USE,
-// before any request), StatusUnconfirmed (a
+// before the mutation), StatusUnconfirmed (a
 // vMonitor pause or resume may have landed but no confirm read showed it),
 // ZoneBusy (a vDNS zone stayed busy past the pre-write wait, so nothing was
 // sent), WriteFailed (a vDNS write reached status ERROR, a network
@@ -135,10 +135,10 @@ const noCDNAPIKeyMessage = "no vCDN API key: pipe it to `vngcloud configure set 
 // delete-bucket whose wait ended with the bucket still readable: the server
 // accepted the delete, so do not send it again),
 // VolumeInUse (a volume delete-volume was refused because a pre-delete
-// read showed the volume attached to a server, before any request),
-// BootVolume (a volume detach-volume targeted a server's own boot volume,
-// before any request), ServerRunning (a volume detach-volume targeted a
-// server that was not STOPPED without --allow-running, before any request),
+// read showed the volume attached to a server, before deletion),
+// BootVolume (a volume detach-volume read the server and found its own boot
+// volume, before detaching), ServerRunning (a volume detach-volume read the
+// server and found it was not STOPPED without --allow-running, before detaching),
 // RepositoryNotEmpty (a
 // containerregistry delete-repository was refused because a pre-delete
 // read showed the repository still holds images), BucketNotEmpty (a storage
@@ -155,11 +155,10 @@ const noCDNAPIKeyMessage = "no vCDN API key: pipe it to `vngcloud configure set 
 // resize-volume, and loadbalancer create-load-balancer and
 // resize-load-balancer reach this), Unpriced (the same paid writes, when the
 // quote is 0, so nothing was sent whatever --max-price says),
-// SelfChange (an iam write refused because its target is the caller
-// itself, before any request), PrivilegedChange (an iam write refused
-// because its target holds, or would gain, an IAM write right, before any
-// request), ManagedPolicy (an iam update-policy or delete-policy targeted a
-// GreenNode-managed policy, before any request), SystemSecurityGroup (a
+// SelfChange (IAM guard reads found the mutation would affect the caller
+// and blocked it), PrivilegedChange (IAM guard reads found protected rights
+// or principals and blocked the mutation), ManagedPolicy (an IAM policy
+// read found a GreenNode-managed policy and blocked update or delete), SystemSecurityGroup (a
 // network update-security-group or
 // delete-security-group targeted a project's system group, so nothing was
 // sent), SecurityGroupInUse (a network delete-security-group was refused
@@ -179,7 +178,7 @@ const noCDNAPIKeyMessage = "no vCDN API key: pipe it to `vngcloud configure set 
 // listener, or the pool still named as a listener's default pool, or because
 // the server's own refusal named it in use; or an iam delete-policy
 // targeted a policy still attached to a group, an IAM user, or a service
-// account, before any request), DefaultResource (a network delete-route-table
+// account, found by attachment reads before deletion), DefaultResource (a network delete-route-table
 // targeted a VPC's main route table while a subnet names no route table of
 // its own and so relies on it, though the server itself deletes a main
 // table once nothing relies on it; or a write targeted a project's default
@@ -283,7 +282,7 @@ func classify(err error) errorEnvelope {
 	// monitor.ErrUnexpectedStatus and network.ErrUnexpectedStatus: a
 	// server's own status ruled out start-server, stop-server,
 	// reboot-server, or resize-server, or a volume's own status ruled out
-	// resize-volume, before any request, the same fail-closed shape the
+	// resize-volume, before the mutation, the same fail-closed shape the
 	// other two already use.
 	if errors.Is(err, monitor.ErrUnexpectedStatus) || errors.Is(err, network.ErrUnexpectedStatus) ||
 		errors.Is(err, compute.ErrUnexpectedStatus) || errors.Is(err, volume.ErrUnexpectedStatus) {
@@ -428,7 +427,7 @@ func classify(err error) errorEnvelope {
 	}
 	// iam.ErrSelfChange and iam.ErrPrivilegedChange are always returned bare,
 	// never wrapping an inner *APIError: the guard in iam/guard.go refuses a
-	// write before any request ever reaches the server. They still join this
+	// write after guard reads and before the mutation. They still join this
 	// early group, ahead of the generic *APIError branch below, for the same
 	// reason network.ErrInUse and the others above do: consistent placement
 	// for every sentinel this file classifies by errors.Is rather than by an

@@ -8,7 +8,7 @@ The guards documented below stop mistakes, not a caller that already holds IAM w
 
 Kind: Write, destructive.
 
-Reads the caller, user, group memberships, and policies. Refuses before the mutation, with error code SelfChange when the user is the caller or the group is one the caller already belongs to, and PrivilegedChange when the user or the group otherwise holds a privileged policy; see the IAM design's guard rules. Neither guard has a flag or Input field that turns it off.
+Reads the caller, user, group memberships, and policies. Refuses before the mutation, with error code SelfChange when the user is the caller or the group is one the caller already belongs to, and PrivilegedChange when the user or the group otherwise holds a privileged policy or has a protected member; see the IAM design's guard rules. Neither guard has a flag or Input field that turns it off.
 
 | Flag | Type | Required |
 |-|-|-|
@@ -23,7 +23,7 @@ vngcloud iam add-user-to-group --group-id <group-id> --user-id <user-id> --yes
 
 Kind: Write, destructive.
 
-Reads the caller, group membership, and policies. Refuses before the mutation, with error code SelfChange when the group is one the caller already belongs to, and PrivilegedChange when the policy grants an IAM write action or the group otherwise holds one; see the IAM design's guard rules. Neither guard has a flag or Input field that turns it off.
+Reads the caller, group membership, and policies. Refuses before the mutation, with error code SelfChange when the group is one the caller already belongs to, and PrivilegedChange when the policy grants an IAM write action or the group otherwise holds one or has a protected member; see the IAM design's guard rules. Neither guard has a flag or Input field that turns it off.
 
 | Flag | Type | Required |
 |-|-|-|
@@ -139,7 +139,7 @@ vngcloud iam create-user --username <username> --secret-file <private-directory>
 
 Kind: Write, destructive.
 
-Reads the group members and policy attachments. Refuses before the delete, with error code ResourceInUse when the group has a member or an attached policy, protected or not: removing it would silently take rights from whatever it is attached to. See the IAM design's guard rules.
+Reads the caller identity, group members, and policy attachments. Refuses before the delete, with error code ResourceInUse when the group has a member or an attached policy, protected or not: removing it would silently take rights from whatever it is attached to. See the IAM design's guard rules.
 
 | Flag | Type | Required |
 |-|-|-|
@@ -195,7 +195,7 @@ vngcloud iam delete-user --user-id <user-id> --yes
 
 Kind: Write, destructive.
 
-Reads the caller, group membership, and policies. Refuses before the mutation, with error code SelfChange when the group is one the caller already belongs to, and PrivilegedChange when the policy grants an IAM write action or the group otherwise holds one; see the IAM design's guard rules. Neither guard has a flag or Input field that turns it off.
+Reads the caller, group membership, and policies. Refuses before the mutation, with error code SelfChange when the group is one the caller already belongs to, and PrivilegedChange when the policy grants an IAM write action or the group otherwise holds one or has a protected member; see the IAM design's guard rules. Neither guard has a flag or Input field that turns it off.
 
 | Flag | Type | Required |
 |-|-|-|
@@ -472,7 +472,7 @@ vngcloud iam list-users
 
 Kind: Write, destructive.
 
-Reads the caller, user, group memberships, and policies. Refuses before the mutation, with error code SelfChange when the user is the caller or the group is one the caller already belongs to, and PrivilegedChange when the user or the group otherwise holds a privileged policy; see the IAM design's guard rules. Neither guard has a flag or Input field that turns it off.
+Reads the caller, user, group memberships, and policies. Refuses before the mutation, with error code SelfChange when the user is the caller or the group is one the caller already belongs to, and PrivilegedChange when the user or the group otherwise holds a privileged policy or has a protected member; see the IAM design's guard rules. Neither guard has a flag or Input field that turns it off.
 
 | Flag | Type | Required |
 |-|-|-|
@@ -537,7 +537,7 @@ vngcloud iam update-group --group-id <group-id>
 
 Kind: Write, destructive.
 
-Reads the caller, policy, IAM actions, and attachments. Refuses before the update, with error code ManagedPolicy when the policy is managed, and PrivilegedChange when its current or proposed statements grant an IAM write action, or it is attached to a protected principal or group; see the IAM design's guard rules. Sends a full PUT, filling any field left unset (Name, Description, Statements) from the policy's own current state first, so leaving out --document-file keeps the current statements rather than clearing them. The snapshot must explicitly identify the policy and carry its name and description. Sends once; an uncertain replacement returns ErrNotSettled with the policy ID. Read and reconcile before another write.
+Reads the caller, policy, IAM actions, and attachments. Refuses before the update, with error code ManagedPolicy when the policy is managed, SelfChange when it affects the caller's own rights, and PrivilegedChange when its current or proposed statements grant an IAM write action, or it is attached to a protected principal or group; see the IAM design's guard rules. Sends a full PUT, filling any field left unset (Name, Description, Statements) from the policy's own current state first, so leaving out --document-file keeps the current statements rather than clearing them. The snapshot must explicitly identify the policy and carry its name and description. Sends once; an uncertain replacement returns ErrNotSettled with the policy ID. Read and reconcile before another write.
 
 Statements has no flag of its own; set it with --document-file <path>, a JSON object in the console's own form, or --cli-input-json (Statements, its exact Go field name). --document-file wins when both are given. The file must be a regular file of at most 64 KiB, opened without following a FIFO or other special file, and is decoded with unknown fields refused: an AWS-style document (top-level Version and Statement, or a statement's own Action and Resource) exits 2 before any request instead of reaching the server as an empty policy. Keys match without regard to case, so get-policy's own Go field names (Statements, Effect, Actions, Resources) decode the same way as the console's lower-case ones. Example, granting a read-only vServer action:
 
