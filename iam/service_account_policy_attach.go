@@ -9,7 +9,7 @@ import (
 )
 
 // AttachServiceAccountPolicyInput names the policy and the service account
-// to attach it to. The guard refuses, with no request sent, when the policy
+// to attach it to. The guard refuses, before the mutation, when the policy
 // is privileged or the target is protected; see guard.go.
 type AttachServiceAccountPolicyInput struct {
 	// PolicyID is required; use ASCII letters, digits, or hyphens.
@@ -23,7 +23,7 @@ type AttachServiceAccountPolicyOutput struct{}
 
 // AttachServiceAccountPolicy attaches PolicyID to ServiceAccountID.
 //
-// The guard runs first and sends nothing when it refuses: ErrSelfChange if
+// The guard reads first and blocks the mutation when it refuses: ErrSelfChange if
 // the caller is a service account, or ErrPrivilegedChange if the policy is
 // privileged or the target service account already holds one.
 //
@@ -60,7 +60,7 @@ func (c *Client) AttachServiceAccountPolicy(ctx context.Context, in *AttachServi
 }
 
 // DetachServiceAccountPolicyInput names the policy and the service account
-// to detach it from. The guard refuses, with no request sent, when the
+// to detach it from. The guard refuses, before the mutation, when the
 // policy is privileged or the target is protected; see guard.go.
 type DetachServiceAccountPolicyInput struct {
 	// PolicyID is required; use ASCII letters, digits, or hyphens.
@@ -74,7 +74,7 @@ type DetachServiceAccountPolicyOutput struct{}
 
 // DetachServiceAccountPolicy detaches PolicyID from ServiceAccountID.
 //
-// The guard runs first and sends nothing when it refuses: ErrSelfChange if
+// The guard reads first and blocks the mutation when it refuses: ErrSelfChange if
 // the caller is a service account, or ErrPrivilegedChange if the policy is
 // privileged or the target service account holds one. The design refuses a
 // privileged policy's detach the same as its attach.

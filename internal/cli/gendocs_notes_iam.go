@@ -13,7 +13,7 @@ var docServiceIntro = map[string]string{
 	"tagging": taggingServiceIntroNote,
 }
 
-const iamServiceAccountGuardNote = "Reads the caller, service account, and its policies. Refuses before the mutation, with error code SelfChange when the service " +
+const iamServiceAccountGuardNote = "Reads the caller identity, IAM actions, and the service account's policy attachments and policies. Refuses before the mutation, with error code SelfChange when the service " +
 	"account is the caller's own token, or the caller's own type is a service account (every service account " +
 	"target is refused then, not only the caller's own ID), and PrivilegedChange when the target holds a " +
 	"policy that grants an IAM write right; see the IAM design's guard rules. Neither guard has a flag or " +
@@ -80,7 +80,7 @@ const iamDeletePolicyNote = "Reads the caller, policy, and attachments. Refuses 
 	"managed, and ResourceInUse when it is attached to a group, an IAM user, or a service account; see the IAM " +
 	"design's guard rules."
 
-const iamServiceAccountPolicyAttachGuardNote = "Reads the caller, service account, policy, and attached policies. Refuses before the mutation, with error code SelfChange when the " +
+const iamServiceAccountPolicyAttachGuardNote = "Reads the caller identity, IAM actions, the service account's policy attachments, and the relevant policies. Refuses before the mutation, with error code SelfChange when the " +
 	"caller's own type is a service account, and PrivilegedChange when the policy grants an IAM write action or " +
 	"the target service account already holds one; see the IAM design's guard rules. Neither guard has a flag " +
 	"or Input field that turns it off."
@@ -101,7 +101,7 @@ const iamDeleteGroupNote = "Reads the caller identity, group members, and policy
 	"member or an attached policy, protected or not: removing it would silently take rights from whatever it " +
 	"is attached to. See the IAM design's guard rules."
 
-const iamGroupMembershipGuardNote = "Reads the caller, user, group memberships, and policies. Refuses before the mutation, with error code SelfChange when the user is " +
+const iamGroupMembershipGuardNote = "Reads the caller identity, IAM actions, user policy attachments, group memberships, and relevant policies. Refuses before the mutation, with error code SelfChange when the user is " +
 	"the caller or the group is one the caller already belongs to, and PrivilegedChange when the user or the " +
 	"group otherwise holds a privileged policy or has a protected member; see the IAM design's guard rules. Neither guard has a flag or " +
 	"Input field that turns it off."
@@ -109,7 +109,7 @@ const iamGroupMembershipGuardNote = "Reads the caller, user, group memberships, 
 var iamAddUserToGroupNote = iamGroupMembershipGuardNote
 var iamRemoveUserFromGroupNote = iamGroupMembershipGuardNote
 
-const iamGroupPolicyAttachGuardNote = "Reads the caller, group membership, and policies. Refuses before the mutation, with error code SelfChange when the group is " +
+const iamGroupPolicyAttachGuardNote = "Reads the caller identity, IAM actions, group memberships and policy attachments, and relevant policies. Refuses before the mutation, with error code SelfChange when the group is " +
 	"one the caller already belongs to, and PrivilegedChange when the policy grants an IAM write action or the " +
 	"group otherwise holds one or has a protected member; see the IAM design's guard rules. Neither guard has a flag or Input field that " +
 	"turns it off."
@@ -117,7 +117,7 @@ const iamGroupPolicyAttachGuardNote = "Reads the caller, group membership, and p
 var iamAttachGroupPolicyNote = iamGroupPolicyAttachGuardNote
 var iamDetachGroupPolicyNote = iamGroupPolicyAttachGuardNote
 
-const iamUserPolicyAttachGuardNote = "Reads the caller, user, group memberships, and policies. Refuses before the mutation, with error code SelfChange when the user is " +
+const iamUserPolicyAttachGuardNote = "Reads the caller identity, IAM actions, user policy attachments, group memberships, and relevant policies. Refuses before the mutation, with error code SelfChange when the user is " +
 	"the caller, and PrivilegedChange when the policy grants an IAM write action or the user otherwise holds " +
 	"one, directly or through a group; see the IAM design's guard rules. Neither guard has a flag or Input " +
 	"field that turns it off."

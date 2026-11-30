@@ -46,9 +46,8 @@ func checkPolicyStatements(op string, statements []Statement) error {
 	return nil
 }
 
-// CreatePolicyInput sends Statements through checkPolicyStatements (shape
-// only) and then the privileged-policy guard, before any request; see
-// guard.go.
+// CreatePolicyInput sends Statements through checkPolicyStatements before
+// reads, then checks the caller and IAM actions before creating the policy.
 type CreatePolicyInput struct {
 	// Name is required.
 	Name string `vngcloud:"required"`

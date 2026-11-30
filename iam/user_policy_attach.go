@@ -9,7 +9,7 @@ import (
 )
 
 // AttachUserPolicyInput names the policy and the IAM user to attach it to.
-// The guard refuses, with no request sent, when the policy is privileged or
+// The guard refuses, before the mutation, when the policy is privileged or
 // the target is protected; see group_guard.go.
 type AttachUserPolicyInput struct {
 	// PolicyID is required; use ASCII letters, digits, or hyphens.
@@ -23,7 +23,7 @@ type AttachUserPolicyOutput struct{}
 
 // AttachUserPolicy attaches PolicyID directly to UserID.
 //
-// The guard runs first and sends nothing when it refuses: ErrSelfChange if
+// The guard reads first and blocks the mutation when it refuses: ErrSelfChange if
 // UserID is the caller, or ErrPrivilegedChange if the policy is privileged
 // or the target user otherwise holds one, directly or through a group.
 //
@@ -59,7 +59,7 @@ func (c *Client) AttachUserPolicy(ctx context.Context, in *AttachUserPolicyInput
 }
 
 // DetachUserPolicyInput names the policy and the IAM user to detach it from.
-// The guard refuses, with no request sent, when the policy is privileged or
+// The guard refuses, before the mutation, when the policy is privileged or
 // the target is protected; see group_guard.go.
 type DetachUserPolicyInput struct {
 	// PolicyID is required; use ASCII letters, digits, or hyphens.
@@ -73,7 +73,7 @@ type DetachUserPolicyOutput struct{}
 
 // DetachUserPolicy detaches PolicyID from UserID.
 //
-// The guard runs first and sends nothing when it refuses: ErrSelfChange if
+// The guard reads first and blocks the mutation when it refuses: ErrSelfChange if
 // UserID is the caller, or ErrPrivilegedChange if the policy is privileged
 // or the target user holds one. The design refuses a privileged policy's
 // detach the same as its attach.

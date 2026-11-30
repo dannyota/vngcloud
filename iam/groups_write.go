@@ -185,7 +185,7 @@ type DeleteGroupInput struct {
 // DeleteGroupOutput carries no result fields.
 type DeleteGroupOutput struct{}
 
-// DeleteGroup deletes a group. The guard runs first and sends nothing when
+// DeleteGroup deletes a group. The guard reads first and blocks deletion when
 // it refuses: ErrInUse if the group has a member or an attached policy,
 // protected or not, since a delete would silently remove rights from every
 // member. DELETE is idempotent and keeps the transport's own retries.

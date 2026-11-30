@@ -196,7 +196,7 @@ type DeleteServiceAccountInput struct {
 type DeleteServiceAccountOutput struct{}
 
 // DeleteServiceAccount deletes a service account. The guard runs first and
-// sends nothing when it refuses: ErrSelfChange if ServiceAccountID is the
+// blocks deletion when it refuses: ErrSelfChange if ServiceAccountID is the
 // caller, or ErrPrivilegedChange if it holds a privileged policy. DELETE is
 // idempotent and keeps the transport's own retries.
 func (c *Client) DeleteServiceAccount(ctx context.Context, in *DeleteServiceAccountInput) (*DeleteServiceAccountOutput, error) {
@@ -268,7 +268,7 @@ type resetServiceAccountSecretResponse struct {
 // secret must be treated as revoked, and the caller should reset again to
 // get a usable value.
 //
-// The guard runs first and sends nothing when it refuses: ErrSelfChange if
+// The guard reads first and blocks the mutation when it refuses: ErrSelfChange if
 // ServiceAccountID is the caller, or ErrPrivilegedChange if it holds a
 // privileged policy.
 //

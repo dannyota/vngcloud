@@ -21,7 +21,7 @@ const (
 )
 
 // guardCreatePolicy refuses to create a policy whose statements are
-// privileged, per the design's guard rules. It sends nothing on refusal. An
+// privileged, per the design's guard rules. It blocks the create on refusal. An
 // unclassified caller type also refuses, per the design's Terms section,
 // even though CreatePolicy targets no principal.
 func (c *Client) guardCreatePolicy(ctx context.Context, op string, statements []Statement) error {
@@ -38,7 +38,8 @@ func (c *Client) guardCreatePolicy(ctx context.Context, op string, statements []
 	return nil
 }
 
-// guardUpdatePolicy refuses to update policyID before any request, per the
+// guardUpdatePolicy reads the caller, policy, actions, and attachments, then
+// refuses the update when, per the
 // design's guard rules: the policy is managed; its current or proposed
 // statements are privileged; or it is attached to a protected principal or
 // group. newStatements is the update's own Statements field, nil when the
@@ -92,7 +93,8 @@ func (c *Client) guardUpdatePolicy(ctx context.Context, op, policyID string, new
 	return &current, nil
 }
 
-// guardDeletePolicy refuses to delete policyID before any request: the
+// guardDeletePolicy reads the caller, policy, and attachments, then blocks
+// deletion when the
 // design's guard rules refuse a managed policy, and a policy attached to
 // anything at all, protected or not, since a delete silently removes rights
 // from every attached principal and group.
@@ -120,7 +122,7 @@ func (c *Client) guardDeletePolicy(ctx context.Context, op, policyID string) err
 }
 
 // guardServiceAccountPolicyAttach refuses to attach or detach policyID and
-// serviceAccountID before op sends any request, per the design's guard
+// serviceAccountID before the mutation, per the design's guard
 // rules: it runs guardServiceAccountWrite's caller and target checks first,
 // then refuses again when the policy itself is privileged. This covers both
 // attach and detach: the design refuses a privileged policy either way.

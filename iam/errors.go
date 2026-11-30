@@ -6,7 +6,7 @@ import (
 	"danny.vn/vngcloud/internal/core"
 )
 
-// ErrSelfChange is returned, with no request sent, when a guarded write's
+// ErrSelfChange is returned, before the mutation, when a guarded write's
 // target is the caller itself, such as a service account resetting its own
 // secret, or when the caller is a service account and the write targets any
 // service account at all: GetCallerIdentity's UserID for a service-account
@@ -15,7 +15,7 @@ import (
 // every case. It wins over ErrPrivilegedChange when both would apply.
 var ErrSelfChange = errors.New("iam: refused: target is the caller")
 
-// ErrPrivilegedChange is returned, with no request sent, when a guarded
+// ErrPrivilegedChange is returned, before the mutation, when a guarded
 // write's target is a protected principal: one that holds, or would gain,
 // an IAM write right. See the design's guard rules for exactly which writes
 // this covers.
@@ -41,13 +41,13 @@ var ErrCreateUnconfirmed = errors.New("iam: created but not confirmed by a read"
 // errors, and reconcile with reads before another write.
 var ErrNotSettled = core.ErrNotSettled
 
-// ErrManagedPolicy is returned, with no request sent, by UpdatePolicy and
+// ErrManagedPolicy is returned, before the mutation, by UpdatePolicy and
 // DeletePolicy when the target policy is managed (Policy.Managed() is
 // true): a GreenNode-managed policy can be read and attached but never
 // changed or deleted.
 var ErrManagedPolicy = errors.New("iam: refused: policy is managed")
 
-// ErrInUse is returned, with no request sent, by DeletePolicy when the
+// ErrInUse is returned, before the mutation, by DeletePolicy when the
 // target policy is attached to a group, an IAM user, or a service account,
 // and by DeleteGroup when the target group has a member or an attached
 // policy, protected or not either way: the delete would silently remove

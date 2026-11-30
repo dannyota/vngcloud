@@ -34,7 +34,8 @@ func refuseForProtectedReason(op string, reason protectedReason, privilegedMsg s
 	}
 }
 
-// guardDeleteGroup refuses to delete groupID before any request, per the
+// guardDeleteGroup reads the caller and group attachments, then blocks deletion
+// when, per the
 // design's guard rules: a group with a member or a policy attached is
 // refused, protected or not, since a delete silently removes rights from
 // every member. guardGetGroupAttachments fails closed on a null or missing
@@ -55,7 +56,7 @@ func (c *Client) guardDeleteGroup(ctx context.Context, op, groupID string) error
 }
 
 // guardGroupMembershipWrite refuses to add or remove userID from groupID
-// before op sends any request, per the design's guard rules: the user or the
+// before the mutation, after caller, membership, and policy reads, per the design's guard rules: the user or the
 // group is protected. It checks both independently, through the same
 // userIsProtected and groupIsProtected the policy guards use, sharing one
 // GetPolicy cache between them, and combines the two results so a
@@ -84,7 +85,7 @@ func (c *Client) guardGroupMembershipWrite(ctx context.Context, op, groupID, use
 }
 
 // guardGroupPolicyAttach refuses to attach or detach policyID and groupID
-// before op sends any request, per the design's guard rules: the target
+// before the mutation, after caller, membership, and policy reads, per the design's guard rules: the target
 // group is protected, checked first so a self-change is never shadowed by a
 // separate privileged-policy finding, or the policy itself is privileged.
 // It covers both attach and detach: the design refuses either the same way.

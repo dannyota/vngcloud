@@ -516,8 +516,8 @@ func (c *Client) serviceAccountIsProtected(ctx context.Context, op, serviceAccou
 	return false, nil
 }
 
-// requireClassifiedCaller returns the caller's identity, refusing op with no
-// request sent when the caller's user type is not one the guard can reason
+// requireClassifiedCaller reads the caller's identity, refusing the mutation
+// when the caller's user type is not one the guard can reason
 // about (see the design's Terms section: an unknown user type fails every
 // guarded write, whatever that write's own rule names).
 func (c *Client) requireClassifiedCaller(ctx context.Context, op string, options ...userReadOptions) (*GetCallerIdentityOutput, error) {
