@@ -43,7 +43,7 @@ func (c *Client) QuoteCreateNATInstance(ctx context.Context, in *CreateNATInstan
 }
 func (c *Client) natQuote(ctx context.Context, op string, s *natPurchaseSpec) (*NetworkQuoteOutput, error) {
 	code := 0
-	env, err := c.natExchange(ctx, transport.Request{Operation: op, Method: http.MethodPost, URL: s.scope.route("vnetwork/billing/v1", []string{"price"}, nil), Body: natPriceRequest(s), Idempotent: true, OK: []int{200}}, &code)
+	env, err := c.natExchange(ctx, transport.Request{Operation: op, Method: http.MethodPost, URL: s.scope.route("vnetwork/billing/v1", []string{"price"}, nil), Body: natPriceRequest(s), Idempotent: true, SideEffectFree: true, OK: []int{200}}, &code)
 	if err != nil {
 		return nil, err
 	}

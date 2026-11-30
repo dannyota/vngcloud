@@ -55,7 +55,7 @@ func (c *Client) quotedPrice(ctx context.Context, op, action string, resourceInf
 			ResourceInfo: resourceInfo,
 		},
 		OK:         []int{http.StatusOK},
-		Idempotent: true,
+		Idempotent: true, SideEffectFree: true,
 	}
 	if err := c.c.DoJSON(ctx, req, &raw); err != nil {
 		return 0, err

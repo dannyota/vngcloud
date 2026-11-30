@@ -111,7 +111,7 @@ func TestQuotaSyntheticFixtures(t *testing.T) {
 	if usage.Usage.Counts.API != 1 || usage.Usage.Descriptions["api"].Name != "Number of API tests" || usage.Usage.Descriptions["api"].Unit != "/month" {
 		t.Fatalf("usage = %+v", usage)
 	}
-	packages, err := c.listSyntheticPackages(context.Background(), "monitor.GetSyntheticQuota")
+	packages, err := c.listSyntheticPackages(monitorTestContext(), "monitor.GetSyntheticQuota")
 	if err != nil {
 		t.Fatal(err)
 	}

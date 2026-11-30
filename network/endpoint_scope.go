@@ -74,6 +74,9 @@ func endpointSafeError(op string, err error) error {
 	if err == nil {
 		return nil
 	}
+	if limit := core.CredentialLimitError(op, err); limit != nil {
+		return limit
+	}
 	for _, sentinel := range []error{context.Canceled, context.DeadlineExceeded, core.ErrInvalidConfig, core.ErrInvalidInput, core.ErrMissingProjectID, core.ErrProjectNotFound, core.ErrProjectAmbiguous} {
 		if errors.Is(err, sentinel) {
 			return fmt.Errorf("%s: %w", op, sentinel)
@@ -122,10 +125,11 @@ func (c *Client) endpointProvenance(op string) error {
 }
 
 type endpointOp struct {
-	c     *Client
-	op    string
-	creds []string
-	scope natScope
+	c           *Client
+	op          string
+	creds       []string
+	scope       natScope
+	credentials *transport.CredentialScope
 }
 
 func (o *endpointOp) carriesCredential(req transport.Request) bool {
@@ -159,14 +163,25 @@ func (o *endpointOp) raw(ctx context.Context, req transport.Request) (json.RawMe
 	if o.carriesCredential(req) {
 		return nil, &notSent, carries()
 	}
+	if o.credentials == nil {
+		o.credentials = transport.CredentialScopeOf(ctx)
+	}
+	if o.credentials == nil {
+		notSent = true
+		return nil, &notSent, endpointInvalid(o.op)
+	}
+	for _, value := range o.creds {
+		_, _ = o.credentials.Observe(value)
+	}
+	ctx = transport.ContextWithCredentialScope(ctx, o.credentials)
 	blocked := false
-	ctx = transport.WithCredentialObserver(ctx, func(credential string) ([]string, error) {
-		o.creds = appendDistinct(o.creds, credential)
-		if credential != "" && o.carriesCredential(req) {
+	ctx = transport.WithCredentialScreen(ctx, func(values []string) error {
+		o.creds = appendDistinct(o.creds, values...)
+		if o.carriesCredential(req) {
 			blocked = true
-			return nil, errors.New("credential in request")
+			return errors.New("credential in request")
 		}
-		return o.creds, nil
+		return nil
 	})
 	var raw json.RawMessage
 	status, err := o.c.c.DoJSONStatus(ctx, req, &raw)
@@ -175,6 +190,9 @@ func (o *endpointOp) raw(ctx context.Context, req transport.Request) (json.RawMe
 		return nil, &notSent, carries()
 	}
 	if err != nil {
+		if limit := core.CredentialLimitError(o.op, err); limit != nil {
+			return nil, &notSent, limit
+		}
 		var api *core.APIError
 		retryable := errors.As(err, &api) && api.Retryable
 		if status == 0 && api != nil {

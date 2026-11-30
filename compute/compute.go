@@ -55,28 +55,32 @@ type ListServersOutput = core.PagedList[Server]
 
 // ListServers reads servers.
 func (c *Client) ListServers(ctx context.Context, in *ListServersInput) (out *ListServersOutput, err error) {
-	ctx, scope := serverOperationContext(ctx)
-	defer finishServerOperation(scope, "compute.ListServers", &out, &err)
-	ctx, cancel := context.WithTimeout(ctx, serverReadBound)
-	defer cancel()
-	projectID, err := c.c.RequireProjectID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	page, size := 0, 0
-	if in != nil {
-		page, size = in.Page, in.Size
-	}
-	var resp listServersResponse
-	if err := c.doServerJSON(ctx, transport.Request{
-		Operation: "compute.ListServers",
-		Method:    "GET",
-		URL:       c.computeURL("v2", []string{projectID, "servers"}, core.PageQuery(page, size)),
-		OK:        []int{200},
-	}, &resp); err != nil {
-		return nil, err
-	}
-	return core.NewPagedList(resp.ListData, resp.Page, resp.PageSize, resp.TotalPage, resp.TotalItem), nil
+	var responseScope *serverResponseScope
+
+	return core.Scoped(ctx, "compute.ListServers", func(ctx context.Context) (out *ListServersOutput, err error) {
+		ctx, scope := serverOperationContext(ctx)
+		responseScope = scope
+		ctx, cancel := context.WithTimeout(ctx, serverReadBound)
+		defer cancel()
+		projectID, err := c.c.RequireProjectID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		page, size := 0, 0
+		if in != nil {
+			page, size = in.Page, in.Size
+		}
+		var resp listServersResponse
+		if err := c.doServerJSON(ctx, transport.Request{
+			Operation: "compute.ListServers",
+			Method:    "GET",
+			URL:       c.computeURL("v2", []string{projectID, "servers"}, core.PageQuery(page, size)),
+			OK:        []int{200},
+		}, &resp); err != nil {
+			return nil, err
+		}
+		return core.NewPagedList(resp.ListData, resp.Page, resp.PageSize, resp.TotalPage, resp.TotalItem), nil
+	}, serverFinalizer[ListServersOutput](&responseScope, "compute.ListServers"))
 }
 
 // GetServerOutput holds the result of GetServer.
@@ -86,36 +90,40 @@ type GetServerOutput struct {
 
 // GetServer reads server.
 func (c *Client) GetServer(ctx context.Context, in *GetServerInput) (out *GetServerOutput, err error) {
-	ctx, scope := serverOperationContext(ctx)
-	defer finishServerOperation(scope, "compute.GetServer", &out, &err)
-	ctx, cancel := context.WithTimeout(ctx, serverReadBound)
-	defer cancel()
-	const op = "compute.GetServer"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if err := core.CheckPathID(op, "ServerID", in.ServerID); err != nil {
-		return nil, err
-	}
-	projectID, err := c.c.RequireProjectID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var resp struct {
-		Data Server `json:"data"`
-	}
-	if err := c.doServerJSON(ctx, transport.Request{
-		Operation: op,
-		Method:    "GET",
-		URL:       c.computeURL("v2", []string{projectID, "servers", in.ServerID}, nil),
-		OK:        []int{200},
-	}, &resp); err != nil {
-		return nil, err
-	}
-	if resp.Data.UUID != in.ServerID {
-		return nil, invalidServerResponse(op, 200, nil)
-	}
-	return &GetServerOutput{Server: resp.Data}, nil
+	var responseScope *serverResponseScope
+
+	return core.Scoped(ctx, "compute.GetServer", func(ctx context.Context) (out *GetServerOutput, err error) {
+		ctx, scope := serverOperationContext(ctx)
+		responseScope = scope
+		ctx, cancel := context.WithTimeout(ctx, serverReadBound)
+		defer cancel()
+		const op = "compute.GetServer"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
+		}
+		if err := core.CheckPathID(op, "ServerID", in.ServerID); err != nil {
+			return nil, err
+		}
+		projectID, err := c.c.RequireProjectID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		var resp struct {
+			Data Server `json:"data"`
+		}
+		if err := c.doServerJSON(ctx, transport.Request{
+			Operation: op,
+			Method:    "GET",
+			URL:       c.computeURL("v2", []string{projectID, "servers", in.ServerID}, nil),
+			OK:        []int{200},
+		}, &resp); err != nil {
+			return nil, err
+		}
+		if resp.Data.UUID != in.ServerID {
+			return nil, invalidServerResponse(op, 200, nil)
+		}
+		return &GetServerOutput{Server: resp.Data}, nil
+	}, serverFinalizer[GetServerOutput](&responseScope, "compute.GetServer"))
 }
 
 // ListSSHKeysOutput holds SSHKey items and pagination metadata.
@@ -123,38 +131,42 @@ type ListSSHKeysOutput = core.PagedList[SSHKey]
 
 // ListSSHKeys reads ssh keys.
 func (c *Client) ListSSHKeys(ctx context.Context, in *ListSSHKeysInput) (out *ListSSHKeysOutput, err error) {
-	ctx, scope := serverOperationContext(ctx)
-	defer finishServerOperation(scope, "compute.ListSSHKeys", &out, &err)
-	projectID, err := c.c.RequireProjectID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	q := url.Values{}
-	name := ""
-	page, size := core.DefaultPage, core.DefaultPageSize
-	if in != nil {
-		name = in.Name
-		if in.Page > 0 {
-			page = in.Page
-		}
-		if in.Size > 0 {
-			size = in.Size
-		}
-	}
-	q.Set("name", name)
-	q.Set("page", strconv.Itoa(page))
-	q.Set("size", strconv.Itoa(size))
+	var responseScope *serverResponseScope
 
-	var resp listSSHKeysResponse
-	if err := c.doServerJSON(ctx, transport.Request{
-		Operation: "compute.ListSSHKeys",
-		Method:    "GET",
-		URL:       c.computeURL("v2", []string{projectID, "sshKeys"}, q),
-		OK:        []int{200},
-	}, &resp); err != nil {
-		return nil, err
-	}
-	return core.NewPagedList(resp.ListData, resp.Page, resp.PageSize, resp.TotalPage, resp.TotalItem), nil
+	return core.Scoped(ctx, "compute.ListSSHKeys", func(ctx context.Context) (out *ListSSHKeysOutput, err error) {
+		ctx, scope := serverOperationContext(ctx)
+		responseScope = scope
+		projectID, err := c.c.RequireProjectID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		q := url.Values{}
+		name := ""
+		page, size := core.DefaultPage, core.DefaultPageSize
+		if in != nil {
+			name = in.Name
+			if in.Page > 0 {
+				page = in.Page
+			}
+			if in.Size > 0 {
+				size = in.Size
+			}
+		}
+		q.Set("name", name)
+		q.Set("page", strconv.Itoa(page))
+		q.Set("size", strconv.Itoa(size))
+
+		var resp listSSHKeysResponse
+		if err := c.doServerJSON(ctx, transport.Request{
+			Operation: "compute.ListSSHKeys",
+			Method:    "GET",
+			URL:       c.computeURL("v2", []string{projectID, "sshKeys"}, q),
+			OK:        []int{200},
+		}, &resp); err != nil {
+			return nil, err
+		}
+		return core.NewPagedList(resp.ListData, resp.Page, resp.PageSize, resp.TotalPage, resp.TotalItem), nil
+	}, serverFinalizer[ListSSHKeysOutput](&responseScope, "compute.ListSSHKeys"))
 }
 
 // GetSSHKeyOutput holds the result of GetSSHKey.
@@ -167,34 +179,38 @@ type GetSSHKeyOutput struct {
 // as not-found itself, returning the SDK's ordinary not-found sentinel
 // rather than an empty SSHKey with no error.
 func (c *Client) GetSSHKey(ctx context.Context, in *GetSSHKeyInput) (out *GetSSHKeyOutput, err error) {
-	ctx, scope := serverOperationContext(ctx)
-	defer finishServerOperation(scope, "compute.GetSSHKey", &out, &err)
-	const op = "compute.GetSSHKey"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if err := core.CheckPathID(op, "SSHKeyID", in.SSHKeyID); err != nil {
-		return nil, err
-	}
-	projectID, err := c.c.RequireProjectID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var resp struct {
-		Data SSHKey `json:"data"`
-	}
-	if err := c.doServerJSON(ctx, transport.Request{
-		Operation: op,
-		Method:    "GET",
-		URL:       c.computeURL("v2", []string{projectID, "sshKeys", in.SSHKeyID}, nil),
-		OK:        []int{200},
-	}, &resp); err != nil {
-		return nil, err
-	}
-	if resp.Data.ID == "" {
-		return nil, fmt.Errorf("%w: %s: ssh key %s", core.ErrNotFound, op, in.SSHKeyID)
-	}
-	return &GetSSHKeyOutput{SSHKey: resp.Data}, nil
+	var responseScope *serverResponseScope
+
+	return core.Scoped(ctx, "compute.GetSSHKey", func(ctx context.Context) (out *GetSSHKeyOutput, err error) {
+		ctx, scope := serverOperationContext(ctx)
+		responseScope = scope
+		const op = "compute.GetSSHKey"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
+		}
+		if err := core.CheckPathID(op, "SSHKeyID", in.SSHKeyID); err != nil {
+			return nil, err
+		}
+		projectID, err := c.c.RequireProjectID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		var resp struct {
+			Data SSHKey `json:"data"`
+		}
+		if err := c.doServerJSON(ctx, transport.Request{
+			Operation: op,
+			Method:    "GET",
+			URL:       c.computeURL("v2", []string{projectID, "sshKeys", in.SSHKeyID}, nil),
+			OK:        []int{200},
+		}, &resp); err != nil {
+			return nil, err
+		}
+		if resp.Data.ID == "" {
+			return nil, fmt.Errorf("%w: %s: ssh key %s", core.ErrNotFound, op, in.SSHKeyID)
+		}
+		return &GetSSHKeyOutput{SSHKey: resp.Data}, nil
+	}, serverFinalizer[GetSSHKeyOutput](&responseScope, "compute.GetSSHKey"))
 }
 
 // ListServerGroupsOutput holds ServerGroup items and pagination metadata.
@@ -202,36 +218,40 @@ type ListServerGroupsOutput = core.PagedList[ServerGroup]
 
 // ListServerGroups reads server groups.
 func (c *Client) ListServerGroups(ctx context.Context, in *ListServerGroupsInput) (out *ListServerGroupsOutput, err error) {
-	ctx, scope := serverOperationContext(ctx)
-	defer finishServerOperation(scope, "compute.ListServerGroups", &out, &err)
-	projectID, err := c.c.RequireProjectID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	q := url.Values{}
-	q.Set("name", "")
-	q.Set("offset", "0")
-	q.Set("limit", strconv.Itoa(core.DefaultPageSize))
-	if in != nil {
-		q.Set("name", in.Name)
-		if in.Offset > 0 {
-			q.Set("offset", strconv.Itoa(in.Offset))
-		}
-		if in.Limit > 0 {
-			q.Set("limit", strconv.Itoa(in.Limit))
-		}
-	}
+	var responseScope *serverResponseScope
 
-	var resp listServerGroupsResponse
-	if err := c.doServerJSON(ctx, transport.Request{
-		Operation: "compute.ListServerGroups",
-		Method:    "GET",
-		URL:       c.computeURL("v2", []string{projectID, "serverGroups"}, q),
-		OK:        []int{200},
-	}, &resp); err != nil {
-		return nil, err
-	}
-	return core.NewPagedList(resp.ListData, resp.Page, resp.PageSize, resp.TotalPage, resp.TotalItem), nil
+	return core.Scoped(ctx, "compute.ListServerGroups", func(ctx context.Context) (out *ListServerGroupsOutput, err error) {
+		ctx, scope := serverOperationContext(ctx)
+		responseScope = scope
+		projectID, err := c.c.RequireProjectID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		q := url.Values{}
+		q.Set("name", "")
+		q.Set("offset", "0")
+		q.Set("limit", strconv.Itoa(core.DefaultPageSize))
+		if in != nil {
+			q.Set("name", in.Name)
+			if in.Offset > 0 {
+				q.Set("offset", strconv.Itoa(in.Offset))
+			}
+			if in.Limit > 0 {
+				q.Set("limit", strconv.Itoa(in.Limit))
+			}
+		}
+
+		var resp listServerGroupsResponse
+		if err := c.doServerJSON(ctx, transport.Request{
+			Operation: "compute.ListServerGroups",
+			Method:    "GET",
+			URL:       c.computeURL("v2", []string{projectID, "serverGroups"}, q),
+			OK:        []int{200},
+		}, &resp); err != nil {
+			return nil, err
+		}
+		return core.NewPagedList(resp.ListData, resp.Page, resp.PageSize, resp.TotalPage, resp.TotalItem), nil
+	}, serverFinalizer[ListServerGroupsOutput](&responseScope, "compute.ListServerGroups"))
 }
 
 // GetServerGroupOutput holds the result of GetServerGroup.

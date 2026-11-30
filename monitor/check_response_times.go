@@ -49,100 +49,98 @@ type CheckResponseTimePoint struct {
 const responseMetric = "syntt.http.response_time"
 
 // ListCheckResponseTimes reads response times for an HTTP check.
-func (c *Client) ListCheckResponseTimes(ctx context.Context, in *ListCheckResponseTimesInput) (*ListCheckResponseTimesOutput, error) {
-	const op = "monitor.ListCheckResponseTimes"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if err := core.CheckPathID(op, "CheckID", in.CheckID); err != nil {
-		return nil, err
-	}
-	for _, value := range []string{in.Start, in.End} {
-		if value != "" {
-			if _, err := responseParseTime(value); err != nil {
-				return nil, checkHistoryInputError(op)
+func (c *Client) ListCheckResponseTimes(ctx context.Context, in *ListCheckResponseTimesInput) (finalOut *ListCheckResponseTimesOutput, finalErr error) {
+	return core.Scoped(ctx, "monitor.ListCheckResponseTimes", func(ctx context.Context) (finalOut *ListCheckResponseTimesOutput, finalErr error) {
+		const op = "monitor.ListCheckResponseTimes"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
+		}
+		if err := core.CheckPathID(op, "CheckID", in.CheckID); err != nil {
+			return nil, err
+		}
+		for _, value := range []string{in.Start, in.End} {
+			if value != "" {
+				if _, err := responseParseTime(value); err != nil {
+					return nil, checkHistoryInputError(op)
+				}
 			}
 		}
-	}
-	start, end, err := c.checkHistoryRange(op, &ListCheckAlarmHistoryInput{Start: strings.ToUpper(in.Start), End: strings.ToUpper(in.End)})
-	if err != nil {
-		return nil, err
-	}
-	if end.UnixMilli()-start.UnixMilli() > int64(24*time.Hour/time.Millisecond) {
-		return nil, checkHistoryInputError(op)
-	}
-	start, end = time.UnixMilli(start.UnixMilli()).UTC(), time.UnixMilli(end.UnixMilli()).UTC()
-	if !responseValidYear(start) || !responseValidYear(end) {
-		return nil, checkHistoryInputError(op)
-	}
-	var credentials monitorReadCredentials
-	var raw json.RawMessage
-	_, err = c.readCheckAlarmJSON(ctx, op, c.route([]string{"uptimes", in.CheckID}), checkAlarmMaxBody, &raw, &credentials)
-	if err != nil {
-		return nil, err
-	}
-	snapshot, err := responseObject(raw, "id", "subtype", "history_alarm", "locations")
-	if err != nil {
-		return nil, checkAlarmResponseError(op, "InvalidResponse")
-	}
-	id, ok1 := responseString(snapshot["id"])
-	subtype, ok2 := responseString(snapshot["subtype"])
-	alarm, ok3 := responseString(snapshot["history_alarm"])
-	var locations []string
-	err = json.Unmarshal(snapshot["locations"], &locations)
-	if !ok1 || !ok2 || subtype == "" || !ok3 || id != in.CheckID || err != nil || locations == nil {
-		return nil, checkAlarmResponseError(op, "InvalidResponse")
-	}
-	seen := map[string]bool{}
-	texts := []string{id, subtype, alarm}
-	for _, loc := range locations {
-		if core.CheckPathID(op, "LocationID", loc) != nil || seen[loc] {
+		start, end, err := c.checkHistoryRange(op, &ListCheckAlarmHistoryInput{Start: strings.ToUpper(in.Start), End: strings.ToUpper(in.End)})
+		if err != nil {
+			return nil, err
+		}
+		if end.UnixMilli()-start.UnixMilli() > int64(24*time.Hour/time.Millisecond) {
+			return nil, checkHistoryInputError(op)
+		}
+		start, end = time.UnixMilli(start.UnixMilli()).UTC(), time.UnixMilli(end.UnixMilli()).UTC()
+		if !responseValidYear(start) || !responseValidYear(end) {
+			return nil, checkHistoryInputError(op)
+		}
+		var credentials monitorReadCredentials
+		var raw json.RawMessage
+		_, err = c.readCheckAlarmJSON(ctx, op, c.route([]string{"uptimes", in.CheckID}), checkAlarmMaxBody, &raw, &credentials)
+		if err != nil {
+			return nil, err
+		}
+		snapshot, err := responseObject(raw, "id", "subtype", "history_alarm", "locations")
+		if err != nil {
 			return nil, checkAlarmResponseError(op, "InvalidResponse")
 		}
-		seen[loc] = true
-		texts = append(texts, loc)
-	}
-	if !responseSafe(texts, credentials) {
-		return nil, checkAlarmResponseError(op, "InvalidResponse")
-	}
-	if alarm != "" && core.CheckPathID(op, "HistoryAlarmID", alarm) != nil {
-		return nil, checkAlarmResponseError(op, "InvalidResponse")
-	}
-	if subtype != "HTTP" {
-		return nil, &core.APIError{Operation: op, Code: "InvalidInput", Message: "check subtype must be HTTP", Err: core.ErrInvalidInput}
-	}
-	if alarm == "" {
-		return nil, &core.APIError{Operation: op, Code: "NotFound", Message: "check has no alarm reference", Err: core.ErrNotFound}
-	}
-	q := url.Values{"name": {responseMetric}, "dimensions": {"syntt_id:" + in.CheckID}, "statistics": {"avg"}, "start_time": {strconv.FormatInt(start.UnixMilli(), 10)}, "end_time": {strconv.FormatInt(end.UnixMilli(), 10)}, "group_by": {"location_id"}, "alarm": {alarm}}
-	blocked := false
-	ctx = transport.WithCredentialObserver(ctx, func(value string) ([]string, error) {
-		if !credentials.add([]string{value}) || !responseSafe(texts, credentials) {
-			blocked = true
-			return nil, errors.New("credential safety check failed")
+		id, ok1 := responseString(snapshot["id"])
+		subtype, ok2 := responseString(snapshot["subtype"])
+		alarm, ok3 := responseString(snapshot["history_alarm"])
+		var locations []string
+		err = json.Unmarshal(snapshot["locations"], &locations)
+		if !ok1 || !ok2 || subtype == "" || !ok3 || id != in.CheckID || err != nil || locations == nil {
+			return nil, checkAlarmResponseError(op, "InvalidResponse")
 		}
-		return credentials, nil
+		seen := map[string]bool{}
+		texts := []string{id, subtype, alarm}
+		for _, loc := range locations {
+			if core.CheckPathID(op, "LocationID", loc) != nil || seen[loc] {
+				return nil, checkAlarmResponseError(op, "InvalidResponse")
+			}
+			seen[loc] = true
+			texts = append(texts, loc)
+		}
+		if !responseSafe(texts, credentials) {
+			return nil, checkAlarmResponseError(op, "InvalidResponse")
+		}
+		if alarm != "" && core.CheckPathID(op, "HistoryAlarmID", alarm) != nil {
+			return nil, checkAlarmResponseError(op, "InvalidResponse")
+		}
+		if subtype != "HTTP" {
+			return nil, &core.APIError{Operation: op, Code: "InvalidInput", Message: "check subtype must be HTTP", Err: core.ErrInvalidInput}
+		}
+		if alarm == "" {
+			return nil, &core.APIError{Operation: op, Code: "NotFound", Message: "check has no alarm reference", Err: core.ErrNotFound}
+		}
+		q := url.Values{"name": {responseMetric}, "dimensions": {"syntt_id:" + in.CheckID}, "statistics": {"avg"}, "start_time": {strconv.FormatInt(start.UnixMilli(), 10)}, "end_time": {strconv.FormatInt(end.UnixMilli(), 10)}, "group_by": {"location_id"}, "alarm": {alarm}}
+		ctx = transport.WithCredentialScreen(ctx, func(values []string) error {
+			if !responseSafe(texts, values) {
+				return errors.New("credential safety check failed")
+			}
+			return nil
+		})
+		_, err = c.readCheckAlarmJSON(ctx, op, c.alarmRoute([]string{"statistics", "synthetics"}, q), checkHistoryMaxBody, &raw, &credentials)
+		if err != nil {
+			return nil, err
+		}
+		if !responseSafe(texts, credentials) {
+			return nil, checkAlarmResponseError(op, "InvalidResponse")
+		}
+		decoded := responseSeriesDecoder{locations: seen, start: start, end: end, credentials: credentials}
+		err = decoded.UnmarshalJSON(raw)
+		if decoded.limit {
+			return nil, checkAlarmResponseError(op, "ResponseLimitExceeded")
+		}
+		if err != nil {
+			return nil, checkAlarmResponseError(op, "InvalidResponse")
+		}
+		slices.SortFunc(decoded.items, func(a, b CheckResponseTimeSeries) int { return strings.Compare(a.LocationID, b.LocationID) })
+		return &ListCheckResponseTimesOutput{Items: decoded.items, Start: start, End: end}, nil
+
 	})
-	_, err = c.readCheckAlarmJSON(ctx, op, c.alarmRoute([]string{"statistics", "synthetics"}, q), checkHistoryMaxBody, &raw, &credentials)
-	if blocked {
-		return nil, checkAlarmResponseError(op, "InvalidResponse")
-	}
-	if err != nil {
-		return nil, err
-	}
-	if !responseSafe(texts, credentials) {
-		return nil, checkAlarmResponseError(op, "InvalidResponse")
-	}
-	decoded := responseSeriesDecoder{locations: seen, start: start, end: end, credentials: credentials}
-	err = decoded.UnmarshalJSON(raw)
-	if decoded.limit {
-		return nil, checkAlarmResponseError(op, "ResponseLimitExceeded")
-	}
-	if err != nil {
-		return nil, checkAlarmResponseError(op, "InvalidResponse")
-	}
-	slices.SortFunc(decoded.items, func(a, b CheckResponseTimeSeries) int { return strings.Compare(a.LocationID, b.LocationID) })
-	return &ListCheckResponseTimesOutput{Items: decoded.items, Start: start, End: end}, nil
 }
 
 var responseRFC3339 = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?([Zz]|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$`)

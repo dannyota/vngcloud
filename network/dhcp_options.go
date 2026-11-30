@@ -10,15 +10,18 @@ import (
 
 // ListDHCPOptions reads dhcp options.
 func (c *Client) ListDHCPOptions(ctx context.Context, in *ListDHCPOptionsInput) (*ListDHCPOptionsOutput, error) {
-	name, page, size := "", 0, 0
-	if in != nil {
-		name, page, size = in.Name, in.Page, in.Size
-	}
-	var resp listDHCPOptionsResponse
-	if err := c.list(ctx, "network.ListDHCPOptions", []string{"dhcp_option"}, name, page, size, &resp); err != nil {
-		return nil, err
-	}
-	return core.NewPagedList(resp.ListData, resp.Page, resp.PageSize, resp.TotalPage, resp.TotalItem), nil
+	return core.Scoped(ctx, "network.ListDHCPOptions", func(ctx context.Context) (*ListDHCPOptionsOutput, error) {
+		name, page, size := "", 0, 0
+		if in != nil {
+			name, page, size = in.Name, in.Page, in.Size
+		}
+		var resp listDHCPOptionsResponse
+		if err := c.list(ctx, "network.ListDHCPOptions", []string{"dhcp_option"}, name, page, size, &resp); err != nil {
+			return nil, err
+		}
+		return core.NewPagedList(resp.ListData, resp.Page, resp.PageSize, resp.TotalPage, resp.TotalItem), nil
+
+	})
 }
 
 // GetDHCPOptions reads a DHCP options set. Unlike the security group and

@@ -68,38 +68,40 @@ type AssociateNetworkACLSubnetOutput struct {
 // and call again; this SDK never retries automatically, since the caller,
 // not the SDK, must decide whether that next write is itself idempotent.
 func (c *Client) AssociateNetworkACLSubnet(ctx context.Context, in *AssociateNetworkACLSubnetInput) (*AssociateNetworkACLSubnetOutput, error) {
-	const op = "network.AssociateNetworkACLSubnet"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if err := core.CheckPathID(op, "NetworkACLID", in.NetworkACLID); err != nil {
-		return nil, err
-	}
-	if err := core.CheckPathID(op, "SubnetID", in.SubnetID); err != nil {
-		return nil, err
-	}
-
-	acl, err := c.waitACLPreWriteActive(ctx, op, in.NetworkACLID)
-	if err != nil {
-		return nil, err
-	}
-	for _, id := range acl.SubnetIDs {
-		if id == in.SubnetID {
-			return &AssociateNetworkACLSubnetOutput{ACL: *acl, Changed: false}, nil
+	return core.Scoped(ctx, "network.AssociateNetworkACLSubnet", func(ctx context.Context) (*AssociateNetworkACLSubnetOutput, error) {
+		const op = "network.AssociateNetworkACLSubnet"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
 		}
-	}
+		if err := core.CheckPathID(op, "NetworkACLID", in.NetworkACLID); err != nil {
+			return nil, err
+		}
+		if err := core.CheckPathID(op, "SubnetID", in.SubnetID); err != nil {
+			return nil, err
+		}
 
-	subnet, err := c.GetSubnet(ctx, &GetSubnetInput{VPCID: acl.VPCID, SubnetID: in.SubnetID})
-	if err != nil {
-		return nil, err
-	}
+		acl, err := c.waitACLPreWriteActive(ctx, op, in.NetworkACLID)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range acl.SubnetIDs {
+			if id == in.SubnetID {
+				return &AssociateNetworkACLSubnetOutput{ACL: *acl, Changed: false}, nil
+			}
+		}
 
-	subnetIDs := append(append([]string{}, acl.SubnetIDs...), in.SubnetID)
-	updated, err := c.putACLSubnetsAndConfirm(ctx, op, in.NetworkACLID, subnetIDs, acl, in.NoWait)
-	if updated == nil {
-		return nil, err
-	}
-	return &AssociateNetworkACLSubnetOutput{ACL: *updated, Changed: true, PreviousNetworkACLID: subnet.Subnet.InterfaceACLPolicyID}, err
+		subnet, err := c.GetSubnet(ctx, &GetSubnetInput{VPCID: acl.VPCID, SubnetID: in.SubnetID})
+		if err != nil {
+			return nil, err
+		}
+
+		subnetIDs := append(append([]string{}, acl.SubnetIDs...), in.SubnetID)
+		updated, err := c.putACLSubnetsAndConfirm(ctx, op, in.NetworkACLID, subnetIDs, acl, in.NoWait)
+		if updated == nil {
+			return nil, err
+		}
+		return &AssociateNetworkACLSubnetOutput{ACL: *updated, Changed: true, PreviousNetworkACLID: subnet.Subnet.InterfaceACLPolicyID}, err
+	})
 }
 
 // DisassociateNetworkACLSubnetInput removes a subnet's association with a
@@ -142,38 +144,40 @@ type DisassociateNetworkACLSubnetOutput struct {
 // Status does not show and which can make the very next write to this ACL
 // return ErrBusy.
 func (c *Client) DisassociateNetworkACLSubnet(ctx context.Context, in *DisassociateNetworkACLSubnetInput) (*DisassociateNetworkACLSubnetOutput, error) {
-	const op = "network.DisassociateNetworkACLSubnet"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if err := core.CheckPathID(op, "NetworkACLID", in.NetworkACLID); err != nil {
-		return nil, err
-	}
-	if err := core.CheckPathID(op, "SubnetID", in.SubnetID); err != nil {
-		return nil, err
-	}
-
-	acl, err := c.waitACLPreWriteActive(ctx, op, in.NetworkACLID)
-	if err != nil {
-		return nil, err
-	}
-	idx := -1
-	for i, id := range acl.SubnetIDs {
-		if id == in.SubnetID {
-			idx = i
-			break
+	return core.Scoped(ctx, "network.DisassociateNetworkACLSubnet", func(ctx context.Context) (*DisassociateNetworkACLSubnetOutput, error) {
+		const op = "network.DisassociateNetworkACLSubnet"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
 		}
-	}
-	if idx == -1 {
-		return &DisassociateNetworkACLSubnetOutput{ACL: *acl, Changed: false}, nil
-	}
-	subnetIDs := append(append([]string{}, acl.SubnetIDs[:idx]...), acl.SubnetIDs[idx+1:]...)
+		if err := core.CheckPathID(op, "NetworkACLID", in.NetworkACLID); err != nil {
+			return nil, err
+		}
+		if err := core.CheckPathID(op, "SubnetID", in.SubnetID); err != nil {
+			return nil, err
+		}
 
-	updated, err := c.putACLSubnetsAndConfirm(ctx, op, in.NetworkACLID, subnetIDs, acl, in.NoWait)
-	if updated == nil {
-		return nil, err
-	}
-	return &DisassociateNetworkACLSubnetOutput{ACL: *updated, Changed: true}, err
+		acl, err := c.waitACLPreWriteActive(ctx, op, in.NetworkACLID)
+		if err != nil {
+			return nil, err
+		}
+		idx := -1
+		for i, id := range acl.SubnetIDs {
+			if id == in.SubnetID {
+				idx = i
+				break
+			}
+		}
+		if idx == -1 {
+			return &DisassociateNetworkACLSubnetOutput{ACL: *acl, Changed: false}, nil
+		}
+		subnetIDs := append(append([]string{}, acl.SubnetIDs[:idx]...), acl.SubnetIDs[idx+1:]...)
+
+		updated, err := c.putACLSubnetsAndConfirm(ctx, op, in.NetworkACLID, subnetIDs, acl, in.NoWait)
+		if updated == nil {
+			return nil, err
+		}
+		return &DisassociateNetworkACLSubnetOutput{ACL: *updated, Changed: true}, err
+	})
 }
 
 // aclSubnetsReplaceBody is the PUT .../subnets request body, confirmed live

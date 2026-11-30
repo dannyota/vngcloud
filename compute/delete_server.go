@@ -70,74 +70,80 @@ type DeleteServerOutput struct {
 // volume listed before the delete, and KeptVolumeIDs every one except the
 // boot volume, unconfirmed.
 func (c *Client) DeleteServer(ctx context.Context, in *DeleteServerInput) (*DeleteServerOutput, error) {
-	const op = "compute.DeleteServer"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if err := core.CheckPathID(op, "ServerID", in.ServerID); err != nil {
-		return nil, err
-	}
+	var responseScope *serverResponseScope
 
-	server, err := c.GetServer(ctx, &GetServerInput{ServerID: in.ServerID})
-	if err != nil {
-		return nil, err
-	}
-	volumesBefore, err := c.volume.ListVolumesByServer(ctx, &volume.ListVolumesByServerInput{ServerID: in.ServerID})
-	if err != nil {
-		return nil, err
-	}
-	volumeIDs := make([]string, 0, len(volumesBefore.Items))
-	for _, v := range volumesBefore.Items {
-		// The boot volume is deleted with the server whatever DeleteVolumes
-		// says, so it is never a candidate for KeptVolumeIDs.
-		if !in.DeleteVolumes && v.UUID == server.Server.BootVolumeID {
-			continue
+	return core.Scoped(ctx, "compute.DeleteServer", func(ctx context.Context) (*DeleteServerOutput, error) {
+		ctx, responseScope = serverOperationContext(ctx)
+
+		const op = "compute.DeleteServer"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
 		}
-		volumeIDs = append(volumeIDs, v.UUID)
-	}
+		if err := core.CheckPathID(op, "ServerID", in.ServerID); err != nil {
+			return nil, err
+		}
 
-	projectID, err := c.c.RequireProjectID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	req := transport.Request{
-		Operation: op,
-		Method:    http.MethodDelete,
-		URL:       c.computeURL("v2", []string{projectID, "servers", in.ServerID}, nil),
-		Body:      deleteServerBody{DeleteAllVolume: in.DeleteVolumes},
-		OK:        []int{202},
-	}
-	if err := c.c.DoJSON(ctx, req, nil); err != nil {
-		return nil, err
-	}
+		server, err := c.GetServer(ctx, &GetServerInput{ServerID: in.ServerID})
+		if err != nil {
+			return nil, err
+		}
+		volumesBefore, err := c.volume.ListVolumesByServer(ctx, &volume.ListVolumesByServerInput{ServerID: in.ServerID})
+		if err != nil {
+			return nil, err
+		}
+		volumeIDs := make([]string, 0, len(volumesBefore.Items))
+		for _, v := range volumesBefore.Items {
+			// The boot volume is deleted with the server whatever DeleteVolumes
+			// says, so it is never a candidate for KeptVolumeIDs.
+			if !in.DeleteVolumes && v.UUID == server.Server.BootVolumeID {
+				continue
+			}
+			volumeIDs = append(volumeIDs, v.UUID)
+		}
 
-	if in.NoWait {
+		projectID, err := c.c.RequireProjectID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		req := transport.Request{
+			Operation: op,
+			Method:    http.MethodDelete,
+			URL:       c.computeURL("v2", []string{projectID, "servers", in.ServerID}, nil),
+			Body:      deleteServerBody{DeleteAllVolume: in.DeleteVolumes},
+			OK:        []int{202},
+		}
+		if err := c.c.DoJSON(ctx, req, nil); err != nil {
+			return nil, err
+		}
+
+		if in.NoWait {
+			if in.DeleteVolumes {
+				return &DeleteServerOutput{DeletedVolumeIDs: volumeIDs}, nil
+			}
+			return &DeleteServerOutput{KeptVolumeIDs: volumeIDs}, nil
+		}
+		if err := c.waitServerDeleted(ctx, op, in.ServerID); err != nil {
+			// The wait itself failed, but the volumes this server held before the
+			// delete still cost money either way; name them with the error rather
+			// than an empty Output, so the caller does not have to re-derive them.
+			if in.DeleteVolumes {
+				return &DeleteServerOutput{DeletedVolumeIDs: volumeIDs}, err
+			}
+			return &DeleteServerOutput{KeptVolumeIDs: volumeIDs}, err
+		}
+
 		if in.DeleteVolumes {
 			return &DeleteServerOutput{DeletedVolumeIDs: volumeIDs}, nil
 		}
-		return &DeleteServerOutput{KeptVolumeIDs: volumeIDs}, nil
-	}
-	if err := c.waitServerDeleted(ctx, op, in.ServerID); err != nil {
-		// The wait itself failed, but the volumes this server held before the
-		// delete still cost money either way; name them with the error rather
-		// than an empty Output, so the caller does not have to re-derive them.
-		if in.DeleteVolumes {
-			return &DeleteServerOutput{DeletedVolumeIDs: volumeIDs}, err
+		kept := make([]string, 0, len(volumeIDs))
+		for _, id := range volumeIDs {
+			// A volume counts as kept unless its read confirms it is gone: any
+			// other error, including a network failure, must not hide a
+			// resource that may still be billing.
+			if _, err := c.volume.GetVolume(ctx, &volume.GetVolumeInput{VolumeID: id}); !core.IsNotFound(err) {
+				kept = append(kept, id)
+			}
 		}
-		return &DeleteServerOutput{KeptVolumeIDs: volumeIDs}, err
-	}
-
-	if in.DeleteVolumes {
-		return &DeleteServerOutput{DeletedVolumeIDs: volumeIDs}, nil
-	}
-	kept := make([]string, 0, len(volumeIDs))
-	for _, id := range volumeIDs {
-		// A volume counts as kept unless its read confirms it is gone: any
-		// other error, including a network failure, must not hide a
-		// resource that may still be billing.
-		if _, err := c.volume.GetVolume(ctx, &volume.GetVolumeInput{VolumeID: id}); !core.IsNotFound(err) {
-			kept = append(kept, id)
-		}
-	}
-	return &DeleteServerOutput{KeptVolumeIDs: kept}, nil
+		return &DeleteServerOutput{KeptVolumeIDs: kept}, nil
+	}, serverFinalizer[DeleteServerOutput](&responseScope, "compute.DeleteServer"))
 }

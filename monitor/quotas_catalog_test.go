@@ -401,7 +401,7 @@ func TestQuotaCompositeRetainedBodyBudgetWithRetries(t *testing.T) {
 		c := New(core.NewTestConfig("hcm-3", "", endpoints.Set{Monitor: server.URL + "/"}, transport.New(transport.Config{HTTPClient: client, TokenSource: tokens, RetryCount: 1, RetryInterval: time.Millisecond})))
 		var credentials monitorReadCredentials
 		reader := quotaCompositeReader{client: c, credentials: &credentials}
-		raw, err := reader.read(context.Background(), "monitor.ListSyntheticPackages", "v1", "component")
+		raw, err := reader.read(monitorTestContext(), "monitor.ListSyntheticPackages", "v1", "component")
 		if err != nil || len(raw) != quotaMaxBody || reader.retained != quotaMaxBody || tokens.refreshes != 1 || int(calls.Load()) != len(statuses) || len(counted.attempts) != len(statuses) {
 			t.Fatalf("retained=%d refreshes=%d calls=%d attempts=%d err=%v", reader.retained, tokens.refreshes, calls.Load(), len(counted.attempts), err)
 		}
@@ -426,16 +426,16 @@ func TestQuotaCompositeRetainedBodyBudgetWithRetries(t *testing.T) {
 		var credentials monitorReadCredentials
 		reader := quotaCompositeReader{client: c, credentials: &credentials}
 		for i := 1; i <= 8; i++ {
-			raw, err := reader.read(context.Background(), "monitor.ListSyntheticPackages", "v1", "component")
+			raw, err := reader.read(monitorTestContext(), "monitor.ListSyntheticPackages", "v1", "component")
 			if err != nil || len(raw) != quotaMaxBody || reader.retained != i*quotaMaxBody || reader.retained > 8<<20 || calls != i*4 {
 				t.Fatalf("component=%d retained=%d calls=%d err=%v", i, reader.retained, calls, err)
 			}
 		}
-		raw, err := reader.read(context.Background(), "monitor.ListSyntheticPackages", "v1", "component")
+		raw, err := reader.read(monitorTestContext(), "monitor.ListSyntheticPackages", "v1", "component")
 		if raw != nil || !errors.Is(err, transport.ErrBodyTooLarge) || reader.retained != 8<<20 || !reader.exhausted || calls != 36 {
 			t.Fatalf("overflow retained=%d calls=%d err=%v", reader.retained, calls, err)
 		}
-		raw, err = reader.read(context.Background(), "monitor.ListSyntheticPackages", "v1", "component")
+		raw, err = reader.read(monitorTestContext(), "monitor.ListSyntheticPackages", "v1", "component")
 		var api *core.APIError
 		if raw != nil || !errors.As(err, &api) || api.Code != "RequestFailed" || reader.retained != 8<<20 || calls != 36 {
 			t.Fatalf("exhausted retained=%d calls=%d err=%v", reader.retained, calls, err)

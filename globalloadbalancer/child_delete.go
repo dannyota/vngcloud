@@ -105,10 +105,11 @@ func (r *run) survivors(ctx context.Context, glb, poolID string) error {
 // and confirms its absence. It never deletes the pool. See
 // docs/design/glb-pool.md.
 func (c *Client) DeleteListener(ctx context.Context, in *DeleteListenerInput) (settlementResult *DeleteListenerOutput, settlementErr error) {
-	defer func() { settlementErr = settlementContext("globalloadbalancer.DeleteListener", settlementErr) }()
-	r := c.newRun("globalloadbalancer.DeleteListener")
-	out, err := c.delListener(ctx, r, in)
-	return finishOutput(r, out, err)
+	return core.Scoped(ctx, "globalloadbalancer.DeleteListener", func(ctx context.Context) (settlementResult *DeleteListenerOutput, settlementErr error) {
+		r := c.newRun("globalloadbalancer.DeleteListener")
+		out, err := c.delListener(ctx, r, in)
+		return out, settlementContext("globalloadbalancer.DeleteListener", err)
+	})
 }
 
 func (c *Client) delListener(ctx context.Context, r *run, in *DeleteListenerInput) (*DeleteListenerOutput, error) {
@@ -181,10 +182,11 @@ func (c *Client) delListener(ctx context.Context, r *run, in *DeleteListenerInpu
 // member group and backend row, never the vServer, and confirms the pool's
 // absence. See docs/design/glb-pool.md.
 func (c *Client) DeletePool(ctx context.Context, in *DeletePoolInput) (settlementResult *DeletePoolOutput, settlementErr error) {
-	defer func() { settlementErr = settlementContext("globalloadbalancer.DeletePool", settlementErr) }()
-	r := c.newRun("globalloadbalancer.DeletePool")
-	out, err := c.delPool(ctx, r, in)
-	return finishOutput(r, out, err)
+	return core.Scoped(ctx, "globalloadbalancer.DeletePool", func(ctx context.Context) (settlementResult *DeletePoolOutput, settlementErr error) {
+		r := c.newRun("globalloadbalancer.DeletePool")
+		out, err := c.delPool(ctx, r, in)
+		return out, settlementContext("globalloadbalancer.DeletePool", err)
+	})
 }
 
 func (c *Client) delPool(ctx context.Context, r *run, in *DeletePoolInput) (*DeletePoolOutput, error) {

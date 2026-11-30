@@ -16,6 +16,7 @@ import (
 
 	"danny.vn/vngcloud/internal/core"
 	"danny.vn/vngcloud/internal/testutil"
+	"danny.vn/vngcloud/internal/transport"
 )
 
 type syntheticOrderServer struct {
@@ -700,7 +701,10 @@ func TestSyntheticMutationEarlyEvidenceConcurrentMembership(t *testing.T) {
 				return
 			}
 			c.recordQuotaAttempt(a)
-			c.clearQuotaAttempt("synthetic")
+			c.completeQuotaAttempt("synthetic")
+			_, scope := transport.WithCredentialScope(context.Background())
+			var err error
+			c.finalizeQuota(scope, "synthetic", "monitor.test", &err, quotaWriteResult{}, func(bool, []string) {})
 			c.quotaMu.release()
 		}
 	}()

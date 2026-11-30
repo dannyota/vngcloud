@@ -135,21 +135,24 @@ func (c *Client) prepareNotificationCreate(ctx context.Context, op string, in *C
 
 // QuoteCreateNotificationQuota estimates an Email or SMS quota order for one month.
 // MaxPrice and NoWait do not affect the estimate or authorize an order.
-func (c *Client) QuoteCreateNotificationQuota(ctx context.Context, in *CreateNotificationQuotaInput) (*QuoteCreateNotificationQuotaOutput, error) {
-	const op = "monitor.QuoteCreateNotificationQuota"
-	var credentials monitorReadCredentials
-	terms, err := c.prepareNotificationCreate(ctx, op, in, &credentials)
-	if err != nil {
-		return nil, err
-	}
-	return c.quoteNotificationCreate(ctx, op, terms, &credentials)
+func (c *Client) QuoteCreateNotificationQuota(ctx context.Context, in *CreateNotificationQuotaInput) (finalOut *QuoteCreateNotificationQuotaOutput, finalErr error) {
+	return core.Scoped(ctx, "monitor.QuoteCreateNotificationQuota", func(ctx context.Context) (finalOut *QuoteCreateNotificationQuotaOutput, finalErr error) {
+		const op = "monitor.QuoteCreateNotificationQuota"
+		var credentials monitorReadCredentials
+		terms, err := c.prepareNotificationCreate(ctx, op, in, &credentials)
+		if err != nil {
+			return nil, err
+		}
+		return c.quoteNotificationCreate(ctx, op, terms, &credentials)
+
+	})
 }
 
 func (c *Client) quoteNotificationCreate(ctx context.Context, op string, terms notificationCreateTerms, credentials *monitorReadCredentials) (*QuotaQuote, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	raw, _, err := c.quotaRequest(ctx, transport.Request{Operation: op, Method: http.MethodPost, URL: c.billingRoute("v2", []string{terms.kind, "prices", "created-price"}), Body: terms.quoteBody(), Idempotent: true, OK: []int{http.StatusOK}}, credentials)
+	raw, _, err := c.quotaRequest(ctx, transport.Request{Operation: op, Method: http.MethodPost, URL: c.billingRoute("v2", []string{terms.kind, "prices", "created-price"}), Body: terms.quoteBody(), Idempotent: true, SideEffectFree: true, OK: []int{http.StatusOK}}, credentials)
 	if err != nil {
 		return nil, err
 	}

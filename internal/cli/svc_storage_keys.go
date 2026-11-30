@@ -67,7 +67,10 @@ func callCreateS3Key(cmd *cobra.Command, client *storage.Client, ctx context.Con
 		return nil, err
 	}
 	secret := out.SecretKey.Reveal()
-	ctx = transport.WithCredentialObserver(ctx, func(string) ([]string, error) { return []string{secret}, nil })
+	ctx, _ = transport.WithCredentialScope(ctx)
+	if err := transport.AddRedaction(ctx, secret); err != nil {
+		return nil, safeS3KeyFollowupError(err, secret)
+	}
 	serviceAccountID, _ := cmd.Flags().GetString(serviceAccountIDFlagName)
 	if serviceAccountID != "" {
 		if attachErr := attachNewS3Key(client, ctx, createIn, out.UserKeyID, serviceAccountID); attachErr != nil {

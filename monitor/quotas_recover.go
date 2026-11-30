@@ -35,5 +35,5 @@ func (c *Client) RecoverSyntheticQuota(ctx context.Context, in *RecoverSynthetic
 		input = *in
 	}
 	result, err := c.runSyntheticMutation(ctx, syntheticMutationInput{op: op, recover: true, expectedID: input.ExpectedQuotaID, maxPrice: input.MaxPrice, noWait: input.NoWait})
-	return &RecoverSyntheticQuotaOutput{QuotaMutationOutcome: result.outcome, PreviousEndTime: result.previous, Quota: result.quota, OrderID: result.orderID, PaymentPending: result.paymentPending, Recovered: result.confirmed}, err
+	return quotaPublicOutput(&RecoverSyntheticQuotaOutput{QuotaMutationOutcome: result.outcome, PreviousEndTime: result.previous, Quota: result.quota, OrderID: result.orderID, PaymentPending: result.paymentPending, Recovered: result.confirmed}, err)
 }

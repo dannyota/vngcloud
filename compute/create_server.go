@@ -274,16 +274,19 @@ func buildCreateServerBody(op string, in *CreateServerInput) (createServerBody, 
 // the billing gateway. It ignores Input.MaxPrice and Input.NoWait, which
 // govern only an actual create. AllowOpenLogin is also ignored by quotes.
 func (c *Client) QuoteCreateServer(ctx context.Context, in *CreateServerInput) (out *pricing.GetQuoteOutput, err error) {
-	const op = "compute.QuoteCreateServer"
-	ctx, scope := serverOperationContext(ctx)
-	ctx = floatingip.WithObserver(ctx, scope.observe)
-	defer finishServerOperation(scope, op, &out, &err)
-	info, err := buildServerQuoteInfo(op, in)
-	if err != nil {
-		return nil, err
-	}
-	scope.addSecrets(in.UserData.Reveal(), base64.StdEncoding.EncodeToString([]byte(in.UserData.Reveal())))
-	return c.floatingCreateQuote(ctx, in, info)
+	var responseScope *serverResponseScope
+
+	return core.Scoped(ctx, "compute.QuoteCreateServer", func(ctx context.Context) (out *pricing.GetQuoteOutput, err error) {
+		const op = "compute.QuoteCreateServer"
+		ctx, scope := serverOperationContext(ctx)
+		responseScope = scope
+		info, err := buildServerQuoteInfo(op, in)
+		if err != nil {
+			return nil, err
+		}
+		scope.addSecrets(in.UserData.Reveal(), base64.StdEncoding.EncodeToString([]byte(in.UserData.Reveal())))
+		return c.floatingCreateQuote(ctx, in, info)
+	}, serverFinalizer[pricing.GetQuoteOutput](&responseScope, "compute.QuoteCreateServer"))
 }
 
 // CreateServerOutput is CreateServer's result. Server is filled from
@@ -346,140 +349,140 @@ type createServerResponse struct {
 // at once with Output.Server holding only the new UUID and Input.Name.
 // Public create allows another 2 minutes for a valid internal address and IP ID.
 func (c *Client) CreateServer(ctx context.Context, in *CreateServerInput) (out *CreateServerOutput, err error) {
-	ctx, scope := serverOperationContext(ctx)
-	ctx = floatingip.WithObserver(ctx, scope.observe)
-	defer finishServerOperation(scope, "compute.CreateServer", &out, &err)
-	const op = "compute.CreateServer"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if err := core.CheckMaxPrice(op, in.MaxPrice); err != nil {
-		return nil, err
-	}
-	body, err := buildCreateServerBody(op, in)
-	if err != nil {
-		return nil, err
-	}
-	info, err := buildServerQuoteInfo(op, in)
-	if err != nil {
-		return nil, err
-	}
-	scope.addSecrets(in.UserData.Reveal(), body.UserData)
-	preflightCtx, preflightCancel := context.WithTimeout(ctx, 30*time.Second)
-	if err := c.refuseIfServerNameExists(preflightCtx, op, in.Name); err != nil {
-		preflightCancel()
-		return nil, err
-	}
-	var snapshot [32]byte
-	if in.AttachFloatingIP {
-		snapshot, err = floatingip.Exposure(preflightCtx, c.c, in.SecurityGroupIDs, in.AllowOpenLogin, scope.unsafe)
-	}
-	preflightCancel()
-	if err != nil {
-		return nil, err
-	}
-	quote, err := c.floatingCreateQuote(ctx, in, info)
-	if err != nil {
-		return nil, err
-	}
-	if in.AttachFloatingIP {
-		ctx, err = watchFloatingQuote(ctx, scope, quote)
+	var responseScope *serverResponseScope
+
+	return core.Scoped(ctx, "compute.CreateServer", func(ctx context.Context) (out *CreateServerOutput, err error) {
+		ctx, scope := serverOperationContext(ctx)
+		responseScope = scope
+		const op = "compute.CreateServer"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
+		}
+		if err := core.CheckMaxPrice(op, in.MaxPrice); err != nil {
+			return nil, err
+		}
+		body, err := buildCreateServerBody(op, in)
 		if err != nil {
 			return nil, err
 		}
-	}
-
-	if err := core.CheckPriceAboveMax(op, quote.OptimumPrice, in.MaxPrice); err != nil {
+		info, err := buildServerQuoteInfo(op, in)
+		if err != nil {
+			return nil, err
+		}
+		scope.addSecrets(in.UserData.Reveal(), body.UserData)
+		preflightCtx, preflightCancel := context.WithTimeout(ctx, 30*time.Second)
+		if err := c.refuseIfServerNameExists(preflightCtx, op, in.Name); err != nil {
+			preflightCancel()
+			return nil, err
+		}
+		var snapshot [32]byte
 		if in.AttachFloatingIP {
-			return nil, fmt.Errorf("conservative monthly estimate: %w", err)
+			snapshot, err = floatingip.Exposure(preflightCtx, c.c, in.SecurityGroupIDs, in.AllowOpenLogin, scope.unsafe)
 		}
-		return nil, err
-	}
-	if in.AttachFloatingIP {
-		current, err := floatingip.Exposure(ctx, c.c, in.SecurityGroupIDs, in.AllowOpenLogin, scope.unsafe)
+		preflightCancel()
 		if err != nil {
 			return nil, err
 		}
-		if current != snapshot {
-			return nil, fmt.Errorf("%w: security group snapshot changed", ErrUnexpectedStatus)
+		quote, err := c.floatingCreateQuote(ctx, in, info)
+		if err != nil {
+			return nil, err
 		}
-	}
-
-	projectID, err := c.c.RequireProjectID(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	// UserData can hold secrets, such as a bootstrap token. Sensitive keeps
-	// the response out of the configured capture hook; Redact scrubs both
-	// its plain and base64 forms from a failing response's Message and
-	// Code, and WithholdMessage replaces that Message outright, as defense
-	// in depth for whatever form Redact's exact-match scrubbing might miss.
-	userData := in.UserData.Reveal()
-	scope.addSecrets(userData, body.UserData)
-	var redact []string
-	var withhold string
-	if userData != "" {
-		redact = []string{userData, body.UserData}
-		withhold = createServerWithheldMessage
-	}
-
-	var resp createServerResponse
-	req := transport.Request{
-		Operation:       op,
-		Method:          http.MethodPost,
-		URL:             c.computeURL("v2", []string{projectID, "servers"}, nil),
-		Body:            body,
-		OK:              []int{202},
-		Sensitive:       userData != "",
-		Redact:          redact,
-		WithholdMessage: withhold,
-		// Once (ADR 0003): without it, a 401 would be retried once with a
-		// refreshed token, and net/http would replay a 307 or 308 redirect's
-		// method and body at the Location it names, either sending this
-		// create a second time. A create must never be resent.
-		Once: true,
-	}
-	status, err := c.doServerJSONStatus(ctx, req, &resp)
-	if err != nil {
-		var apiErr *core.APIError
-		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusBadRequest {
-			message := apiErr.Message
-			if message == "" {
-				message = apiErr.Error()
+		if in.AttachFloatingIP {
+			ctx, err = watchFloatingQuote(ctx, scope, quote)
+			if err != nil {
+				return nil, err
 			}
-			if err.Error() != apiErr.Error() {
-				message = err.Error()
-			}
-			scope.mu.Lock()
-			values := append([]string(nil), scope.credentials...)
-			values = append(values, scope.secrets...)
-			scope.mu.Unlock()
-			message = transport.RedactErrorText(message+"; "+serverCreateRefusalAdvice, values...)
-			return nil, &serverCreateRefusalError{err: err, message: message}
 		}
-		return nil, wrapAmbiguousServerCreateErr(op, err)
-	}
-	if resp.Data.UUID == "" {
-		return nil, &core.APIError{Operation: op, StatusCode: status,
-			Message: "create response had no id; the server may exist, list servers and match the name exactly before creating it again"}
-	}
 
-	if core.CheckPathID(op, "ServerID", resp.Data.UUID) != nil {
-		return nil, wrapAmbiguousServerCreateErr(op, invalidServerResponse(op, status, nil))
-	}
-	fallback := Server{UUID: resp.Data.UUID, Name: in.Name}
-	if in.NoWait {
-		return &CreateServerOutput{Server: fallback, MonthlyPrice: quote.OptimumPrice}, nil
-	}
-	settled, waitErr := c.waitServerActive(ctx, op, resp.Data.UUID)
-	if waitErr == nil && in.AttachFloatingIP {
-		settled, waitErr = c.waitFloatingAddress(ctx, op, resp.Data.UUID, settled)
-	}
-	if settled == nil {
-		settled = &fallback
-	}
-	return &CreateServerOutput{Server: *settled, MonthlyPrice: quote.OptimumPrice}, waitErr
+		if err := core.CheckPriceAboveMax(op, quote.OptimumPrice, in.MaxPrice); err != nil {
+			if in.AttachFloatingIP {
+				return nil, fmt.Errorf("conservative monthly estimate: %w", err)
+			}
+			return nil, err
+		}
+		if in.AttachFloatingIP {
+			current, err := floatingip.Exposure(ctx, c.c, in.SecurityGroupIDs, in.AllowOpenLogin, scope.unsafe)
+			if err != nil {
+				return nil, err
+			}
+			if current != snapshot {
+				return nil, fmt.Errorf("%w: security group snapshot changed", ErrUnexpectedStatus)
+			}
+		}
+
+		projectID, err := c.c.RequireProjectID(ctx)
+		if err != nil {
+			return nil, err
+		}
+
+		// UserData can hold secrets, such as a bootstrap token. Sensitive keeps
+		// the response out of the configured capture hook; Redact scrubs both
+		// its plain and base64 forms from a failing response's Message and
+		// Code, and WithholdMessage replaces that Message outright, as defense
+		// in depth for whatever form Redact's exact-match scrubbing might miss.
+		userData := in.UserData.Reveal()
+		scope.addSecrets(userData, body.UserData)
+		var redact []string
+		var withhold string
+		if userData != "" {
+			redact = []string{userData, body.UserData}
+			withhold = createServerWithheldMessage
+		}
+
+		var resp createServerResponse
+		req := transport.Request{
+			Operation:       op,
+			Method:          http.MethodPost,
+			URL:             c.computeURL("v2", []string{projectID, "servers"}, nil),
+			Body:            body,
+			OK:              []int{202},
+			Sensitive:       userData != "",
+			Redact:          redact,
+			WithholdMessage: withhold,
+			// Once (ADR 0003): without it, a 401 would be retried once with a
+			// refreshed token, and net/http would replay a 307 or 308 redirect's
+			// method and body at the Location it names, either sending this
+			// create a second time. A create must never be resent.
+			Once: true,
+		}
+		status, err := c.doServerJSONStatus(ctx, req, &resp)
+		if err != nil {
+			var apiErr *core.APIError
+			if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusBadRequest {
+				message := apiErr.Message
+				if message == "" {
+					message = apiErr.Error()
+				}
+				if err.Error() != apiErr.Error() {
+					message = err.Error()
+				}
+				values, _ := scope.observe("")
+				message = transport.RedactErrorText(message+"; "+serverCreateRefusalAdvice, values...)
+				return nil, &serverCreateRefusalError{err: err, message: message}
+			}
+			return nil, wrapAmbiguousServerCreateErr(op, err)
+		}
+		if resp.Data.UUID == "" {
+			return nil, &core.APIError{Operation: op, StatusCode: status,
+				Message: "create response had no id; the server may exist, list servers and match the name exactly before creating it again"}
+		}
+
+		if core.CheckPathID(op, "ServerID", resp.Data.UUID) != nil {
+			return nil, wrapAmbiguousServerCreateErr(op, invalidServerResponse(op, status, nil))
+		}
+		fallback := Server{UUID: resp.Data.UUID, Name: in.Name}
+		if in.NoWait {
+			return &CreateServerOutput{Server: fallback, MonthlyPrice: quote.OptimumPrice}, nil
+		}
+		settled, waitErr := c.waitServerActive(ctx, op, resp.Data.UUID)
+		if waitErr == nil && in.AttachFloatingIP {
+			settled, waitErr = c.waitFloatingAddress(ctx, op, resp.Data.UUID, settled)
+		}
+		if settled == nil {
+			settled = &fallback
+		}
+		return &CreateServerOutput{Server: *settled, MonthlyPrice: quote.OptimumPrice}, waitErr
+	}, serverFinalizer[CreateServerOutput](&responseScope, "compute.CreateServer"))
 }
 
 const serverCreateRefusalAdvice = "a 400 can mean a disk type is not offered in ZoneID; list the zone's types with volume.ListVolumeTypes and ZoneID"

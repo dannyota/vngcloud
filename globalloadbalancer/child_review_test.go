@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"danny.vn/vngcloud"
+	"danny.vn/vngcloud/internal/core"
+	"danny.vn/vngcloud/internal/transport"
 )
 
 func newRotatingClient(t *testing.T, handler http.Handler, tokenFor func(int64) string, extra ...vngcloud.LoadOption) *Client {
@@ -297,9 +299,12 @@ func TestRotatedBearerNeverRidesAHeldValue(t *testing.T) {
 }
 
 func TestDeleteOutputsAreScreened(t *testing.T) {
-	r := newFixture(t).client(t).newRun("op")
-	r.creds = []string{"glis-1"}
-	out, err := finishOutput(r, &DeleteListenerOutput{LoadBalancerID: fxGLB, ListenerID: "glis-1"}, nil)
+	ctx, scope := transport.WithCredentialScope(context.Background())
+	_, _ = scope.Observe("glis-1")
+	scope.RestoreMutationEvidence()
+	out, err := core.Scoped(ctx, "op", func(context.Context) (*DeleteListenerOutput, error) {
+		return &DeleteListenerOutput{LoadBalancerID: fxGLB, ListenerID: "glis-1"}, nil
+	})
 	if out != nil || !errors.Is(err, ErrNotSettled) {
 		t.Fatalf("out=%+v err=%v", out, err)
 	}

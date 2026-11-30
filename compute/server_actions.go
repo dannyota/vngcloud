@@ -15,6 +15,9 @@ import (
 // 4xx, meaning the server rejected the request outright and never acted on
 // it.
 func is4xxAPIError(err error) bool {
+	if errors.Is(err, transport.ErrCredentialLimit) {
+		return false
+	}
 	var apiErr *core.APIError
 	return errors.As(err, &apiErr) && apiErr.StatusCode >= 400 && apiErr.StatusCode < 500
 }
@@ -54,11 +57,17 @@ type StartServerOutput struct {
 // running out, or a read or a sleep failing, wraps ErrNotSettled. NoWait
 // returns at once instead, with Output.Server holding the pre-toggle read.
 func (c *Client) StartServer(ctx context.Context, in *StartServerInput) (*StartServerOutput, error) {
-	const op = "compute.StartServer"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	return c.toggleServerStatus(ctx, op, in.ServerID, in.NoWait, serverStatusActive, serverStatusStopped, "start")
+	var responseScope *serverResponseScope
+
+	return core.Scoped(ctx, "compute.StartServer", func(ctx context.Context) (*StartServerOutput, error) {
+		ctx, responseScope = serverOperationContext(ctx)
+
+		const op = "compute.StartServer"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
+		}
+		return c.toggleServerStatus(ctx, op, in.ServerID, in.NoWait, serverStatusActive, serverStatusStopped, "start")
+	}, serverFinalizer[StartServerOutput](&responseScope, "compute.StartServer"))
 }
 
 // StopServerInput identifies the server to stop.
@@ -79,17 +88,21 @@ type StopServerOutput struct {
 // StopServer drives ServerID to STOPPED. See StartServer; the two share one
 // implementation with the roles of the current and target status reversed.
 func (c *Client) StopServer(ctx context.Context, in *StopServerInput) (out *StopServerOutput, err error) {
-	ctx, scope := serverOperationContext(ctx)
-	defer finishServerOperation(scope, "compute.StopServer", &out, &err)
-	const op = "compute.StopServer"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	toggled, err := c.toggleServerStatus(ctx, op, in.ServerID, in.NoWait, serverStatusStopped, serverStatusActive, "stop")
-	if toggled == nil {
-		return nil, err
-	}
-	return &StopServerOutput{Server: toggled.Server, Changed: toggled.Changed}, err
+	var responseScope *serverResponseScope
+
+	return core.Scoped(ctx, "compute.StopServer", func(ctx context.Context) (out *StopServerOutput, err error) {
+		ctx, scope := serverOperationContext(ctx)
+		responseScope = scope
+		const op = "compute.StopServer"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
+		}
+		toggled, err := c.toggleServerStatus(ctx, op, in.ServerID, in.NoWait, serverStatusStopped, serverStatusActive, "stop")
+		if toggled == nil {
+			return nil, err
+		}
+		return &StopServerOutput{Server: toggled.Server, Changed: toggled.Changed}, err
+	}, serverFinalizer[StopServerOutput](&responseScope, "compute.StopServer"))
 }
 
 // toggleServerStatus is StartServer and StopServer's shared implementation.
@@ -98,8 +111,7 @@ func (c *Client) StopServer(ctx context.Context, in *StopServerInput) (out *Stop
 // start, ACTIVE for stop); action names the PUT's path segment ("start" or
 // "stop").
 func (c *Client) toggleServerStatus(ctx context.Context, op, serverID string, noWait bool, target, from, action string) (out *StartServerOutput, err error) {
-	ctx, scope := serverOperationContext(ctx)
-	defer finishServerOperation(scope, op, &out, &err)
+	ctx, _ = serverOperationContext(ctx)
 	if err := core.CheckPathID(op, "ServerID", serverID); err != nil {
 		return nil, err
 	}
@@ -119,15 +131,17 @@ func (c *Client) toggleServerStatus(ctx context.Context, op, serverID string, no
 	if err != nil {
 		return nil, err
 	}
+	var notSent bool
 	req := transport.Request{
 		Operation: op,
+		NotSent:   &notSent,
 		Method:    http.MethodPut,
 		URL:       c.computeURL("v2", []string{projectID, "servers", serverID, action}, nil),
 		OK:        []int{202},
 		Once:      true,
 	}
 	if err := c.doServerJSON(ctx, req, nil); err != nil {
-		if is4xxAPIError(err) {
+		if is4xxAPIError(err) || (notSent && errors.Is(err, transport.ErrCredentialLimit)) {
 			return nil, err
 		}
 		return &StartServerOutput{Server: current.Server}, fmt.Errorf("%w: %s: server %s: %w", ErrNotSettled, op, serverID, err)
@@ -172,51 +186,57 @@ type RebootServerOutput struct {
 // NoWait returns at once instead, with Output.Server holding the
 // pre-reboot read.
 func (c *Client) RebootServer(ctx context.Context, in *RebootServerInput) (out *RebootServerOutput, err error) {
-	ctx, scope := serverOperationContext(ctx)
-	defer finishServerOperation(scope, "compute.RebootServer", &out, &err)
-	const op = "compute.RebootServer"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if err := core.CheckPathID(op, "ServerID", in.ServerID); err != nil {
-		return nil, err
-	}
+	var responseScope *serverResponseScope
 
-	current, err := c.GetServer(ctx, &GetServerInput{ServerID: in.ServerID})
-	if err != nil {
-		return nil, err
-	}
-	if !strings.EqualFold(current.Server.Status, serverStatusActive) {
-		return nil, fmt.Errorf("%w: %s: server %s is %q", ErrUnexpectedStatus, op, in.ServerID, current.Server.Status)
-	}
-
-	projectID, err := c.c.RequireProjectID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	sentAt := c.now()
-	req := transport.Request{
-		Operation: op,
-		Method:    http.MethodPut,
-		URL:       c.computeURL("v2", []string{projectID, "servers", in.ServerID, "reboot"}, nil),
-		OK:        []int{202},
-		Once:      true,
-	}
-	if err := c.doServerJSON(ctx, req, nil); err != nil {
-		if is4xxAPIError(err) {
+	return core.Scoped(ctx, "compute.RebootServer", func(ctx context.Context) (out *RebootServerOutput, err error) {
+		ctx, scope := serverOperationContext(ctx)
+		responseScope = scope
+		const op = "compute.RebootServer"
+		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err
 		}
-		return &RebootServerOutput{Server: current.Server}, fmt.Errorf("%w: %s: server %s: %w", ErrNotSettled, op, in.ServerID, err)
-	}
+		if err := core.CheckPathID(op, "ServerID", in.ServerID); err != nil {
+			return nil, err
+		}
 
-	if in.NoWait {
-		return &RebootServerOutput{Server: current.Server}, nil
-	}
-	settled, waitErr := c.waitServerRebooted(ctx, op, in.ServerID, sentAt)
-	if settled == nil {
-		settled = &current.Server
-	}
-	return &RebootServerOutput{Server: *settled}, waitErr
+		current, err := c.GetServer(ctx, &GetServerInput{ServerID: in.ServerID})
+		if err != nil {
+			return nil, err
+		}
+		if !strings.EqualFold(current.Server.Status, serverStatusActive) {
+			return nil, fmt.Errorf("%w: %s: server %s is %q", ErrUnexpectedStatus, op, in.ServerID, current.Server.Status)
+		}
+
+		projectID, err := c.c.RequireProjectID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		sentAt := c.now()
+		var notSent bool
+		req := transport.Request{
+			Operation: op,
+			NotSent:   &notSent,
+			Method:    http.MethodPut,
+			URL:       c.computeURL("v2", []string{projectID, "servers", in.ServerID, "reboot"}, nil),
+			OK:        []int{202},
+			Once:      true,
+		}
+		if err := c.doServerJSON(ctx, req, nil); err != nil {
+			if is4xxAPIError(err) || (notSent && errors.Is(err, transport.ErrCredentialLimit)) {
+				return nil, err
+			}
+			return &RebootServerOutput{Server: current.Server}, fmt.Errorf("%w: %s: server %s: %w", ErrNotSettled, op, in.ServerID, err)
+		}
+
+		if in.NoWait {
+			return &RebootServerOutput{Server: current.Server}, nil
+		}
+		settled, waitErr := c.waitServerRebooted(ctx, op, in.ServerID, sentAt)
+		if settled == nil {
+			settled = &current.Server
+		}
+		return &RebootServerOutput{Server: *settled}, waitErr
+	}, serverFinalizer[RebootServerOutput](&responseScope, "compute.RebootServer"))
 }
 
 // renameServerBody is RenameServer's request body.
@@ -241,32 +261,36 @@ type RenameServerOutput struct {
 // normal PUT retries. The response carries the server directly, so there is
 // no wait.
 func (c *Client) RenameServer(ctx context.Context, in *RenameServerInput) (out *RenameServerOutput, err error) {
-	ctx, scope := serverOperationContext(ctx)
-	defer finishServerOperation(scope, "compute.RenameServer", &out, &err)
-	const op = "compute.RenameServer"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if err := core.CheckPathID(op, "ServerID", in.ServerID); err != nil {
-		return nil, err
-	}
+	var responseScope *serverResponseScope
 
-	projectID, err := c.c.RequireProjectID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var resp struct {
-		Data Server `json:"data"`
-	}
-	req := transport.Request{
-		Operation: op,
-		Method:    http.MethodPut,
-		URL:       c.computeURL("v2", []string{projectID, "servers", in.ServerID, "rename"}, nil),
-		Body:      renameServerBody{NewName: in.Name},
-		OK:        []int{200},
-	}
-	if err := c.doServerJSON(ctx, req, &resp); err != nil {
-		return nil, err
-	}
-	return &RenameServerOutput{Server: resp.Data}, nil
+	return core.Scoped(ctx, "compute.RenameServer", func(ctx context.Context) (out *RenameServerOutput, err error) {
+		ctx, scope := serverOperationContext(ctx)
+		responseScope = scope
+		const op = "compute.RenameServer"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
+		}
+		if err := core.CheckPathID(op, "ServerID", in.ServerID); err != nil {
+			return nil, err
+		}
+
+		projectID, err := c.c.RequireProjectID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		var resp struct {
+			Data Server `json:"data"`
+		}
+		req := transport.Request{
+			Operation: op,
+			Method:    http.MethodPut,
+			URL:       c.computeURL("v2", []string{projectID, "servers", in.ServerID, "rename"}, nil),
+			Body:      renameServerBody{NewName: in.Name},
+			OK:        []int{200},
+		}
+		if err := c.doServerJSON(ctx, req, &resp); err != nil {
+			return nil, err
+		}
+		return &RenameServerOutput{Server: resp.Data}, nil
+	}, serverFinalizer[RenameServerOutput](&responseScope, "compute.RenameServer"))
 }

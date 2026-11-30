@@ -13,10 +13,11 @@ import (
 // one vServer backend, then waits for exact read-back. See
 // docs/design/glb-pool.md.
 func (c *Client) CreatePool(ctx context.Context, in *CreatePoolInput) (settlementResult *CreatePoolOutput, settlementErr error) {
-	defer func() { settlementErr = settlementContext("globalloadbalancer.CreatePool", settlementErr) }()
-	r := c.newRun("globalloadbalancer.CreatePool")
-	out, err := c.createPool(ctx, r, in)
-	return finishOutput(r, out, err)
+	return core.Scoped(ctx, "globalloadbalancer.CreatePool", func(ctx context.Context) (settlementResult *CreatePoolOutput, settlementErr error) {
+		r := c.newRun("globalloadbalancer.CreatePool")
+		out, err := c.createPool(ctx, r, in)
+		return out, settlementContext("globalloadbalancer.CreatePool", err)
+	})
 }
 
 func (c *Client) createPool(ctx context.Context, r *run, in *CreatePoolInput) (*CreatePoolOutput, error) {

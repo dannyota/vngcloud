@@ -8,12 +8,15 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"danny.vn/vngcloud"
+	"danny.vn/vngcloud/internal/transport"
 	"danny.vn/vngcloud/pricing"
 )
 
@@ -261,5 +264,39 @@ func TestFloatingCreateRechecksQuoteAgainstLaterCredentialsBeforeOrder(t *testin
 				t.Fatalf("orders=%d captures=%d", orders, captures.Load())
 			}
 		})
+	}
+}
+
+type blockingQuoteTokens struct{ entered, resume chan struct{} }
+
+func (s *blockingQuoteTokens) Token(context.Context) (transport.Token, error) {
+	close(s.entered)
+	<-s.resume
+	return transport.Token{AccessToken: "candidate-token"}, nil
+}
+
+func (*blockingQuoteTokens) Invalidate(string) {}
+
+func TestFloatingQuoteScreenUsesHandoffSnapshot(t *testing.T) {
+	ctx, scope := serverOperationContext(serverTestContext())
+	quote := &pricing.GetQuoteOutput{Properties: []pricing.PriceProperty{{Name: "quote-secret"}}}
+	ctx, err := watchFloatingQuote(ctx, scope, quote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entered, resume := make(chan struct{}), make(chan struct{})
+	var sends atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { sends.Add(1) }))
+	defer server.Close()
+	client := transport.New(transport.Config{HTTPClient: server.Client(), TokenSource: &blockingQuoteTokens{entered, resume}})
+	result := make(chan error, 1)
+	go func() {
+		result <- client.DoJSON(ctx, transport.Request{URL: server.URL}, nil)
+	}()
+	<-entered
+	_, _ = scope.observe("quote-secret")
+	close(resume)
+	if err := <-result; err == nil || sends.Load() != 0 {
+		t.Fatalf("err=%v sends=%d", err, sends.Load())
 	}
 }

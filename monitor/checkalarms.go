@@ -93,111 +93,117 @@ type CheckSubAlarmState struct {
 }
 
 // GetCheckAlarm reads check alarm.
-func (c *Client) GetCheckAlarm(ctx context.Context, in *GetCheckAlarmInput) (*GetCheckAlarmOutput, error) {
-	const op = "monitor.GetCheckAlarm"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if err := core.CheckPathID(op, "CheckID", in.CheckID); err != nil {
-		return nil, err
-	}
-	var credentials monitorReadCredentials
-	alarm, _, err := c.readCheckAlarm(ctx, op, in.CheckID, &credentials)
-	if err != nil {
-		return nil, err
-	}
-	return &GetCheckAlarmOutput{Alarm: alarm}, nil
-}
-
-// ListCheckAlarmHistory reads check alarm history.
-func (c *Client) ListCheckAlarmHistory(ctx context.Context, in *ListCheckAlarmHistoryInput) (*ListCheckAlarmHistoryOutput, error) {
-	const op = "monitor.ListCheckAlarmHistory"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if err := core.CheckPathID(op, "CheckID", in.CheckID); err != nil {
-		return nil, err
-	}
-	if in.LocationID != "" {
-		if err := core.CheckPathID(op, "LocationID", in.LocationID); err != nil {
+func (c *Client) GetCheckAlarm(ctx context.Context, in *GetCheckAlarmInput) (finalOut *GetCheckAlarmOutput, finalErr error) {
+	return core.Scoped(ctx, "monitor.GetCheckAlarm", func(ctx context.Context) (finalOut *GetCheckAlarmOutput, finalErr error) {
+		const op = "monitor.GetCheckAlarm"
+		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err
 		}
-	}
-	start, end, err := c.checkHistoryRange(op, in)
-	if err != nil {
-		return nil, err
-	}
-	var credentials monitorReadCredentials
-	alarm, frequency, err := c.readCheckAlarm(ctx, op, in.CheckID, &credentials)
-	if err != nil {
-		return nil, err
-	}
-	locations := alarm.Locations
-	if in.LocationID != "" {
-		locations = nil
-		for _, l := range alarm.Locations {
-			if l.LocationID == in.LocationID {
-				locations = append(locations, l)
-			}
-		}
-		if len(locations) == 0 {
-			return nil, &core.APIError{Operation: op, Code: "NotFound", Message: "check location not found", Err: core.ErrNotFound}
-		}
-	}
-	out := &ListCheckAlarmHistoryOutput{Start: start, End: end, Items: []CheckAlarmTransition{}}
-	remaining := checkHistoryMaxTotal
-	for _, l := range locations {
-		if err := ctx.Err(); err != nil {
+		if err := core.CheckPathID(op, "CheckID", in.CheckID); err != nil {
 			return nil, err
 		}
-		if checkAlarmText(l.AlarmID, credentials) != l.AlarmID {
-			return nil, checkAlarmResponseError(op, "InvalidResponse")
-		}
-		q := url.Values{"start_time": {strconv.FormatInt(start.UnixMilli(), 10)}, "end_time": {strconv.FormatInt(end.UnixMilli(), 10)}}
-		if frequency > 0 {
-			q.Set("interval", strconv.Itoa(frequency))
-		}
-		var body struct {
-			Data *[]checkTransitionWire `json:"data"`
-		}
-		size, err := c.readCheckAlarmJSON(ctx, op, c.alarmRoute([]string{"alarms", "synthetic", "metrics", "mona", l.AlarmID, "histories"}, q), min(checkHistoryMaxBody, remaining), &body, &credentials)
+		var credentials monitorReadCredentials
+		alarm, _, err := c.readCheckAlarm(ctx, op, in.CheckID, &credentials)
 		if err != nil {
 			return nil, err
 		}
-		remaining -= size
-		if body.Data == nil {
-			return nil, checkAlarmResponseError(op, "InvalidResponse")
+		return &GetCheckAlarmOutput{Alarm: alarm}, nil
+
+	})
+}
+
+// ListCheckAlarmHistory reads check alarm history.
+func (c *Client) ListCheckAlarmHistory(ctx context.Context, in *ListCheckAlarmHistoryInput) (finalOut *ListCheckAlarmHistoryOutput, finalErr error) {
+	return core.Scoped(ctx, "monitor.ListCheckAlarmHistory", func(ctx context.Context) (finalOut *ListCheckAlarmHistoryOutput, finalErr error) {
+		const op = "monitor.ListCheckAlarmHistory"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
 		}
-		for _, item := range *body.Data {
-			transition, err := item.project(op, l, credentials)
+		if err := core.CheckPathID(op, "CheckID", in.CheckID); err != nil {
+			return nil, err
+		}
+		if in.LocationID != "" {
+			if err := core.CheckPathID(op, "LocationID", in.LocationID); err != nil {
+				return nil, err
+			}
+		}
+		start, end, err := c.checkHistoryRange(op, in)
+		if err != nil {
+			return nil, err
+		}
+		var credentials monitorReadCredentials
+		alarm, frequency, err := c.readCheckAlarm(ctx, op, in.CheckID, &credentials)
+		if err != nil {
+			return nil, err
+		}
+		locations := alarm.Locations
+		if in.LocationID != "" {
+			locations = nil
+			for _, l := range alarm.Locations {
+				if l.LocationID == in.LocationID {
+					locations = append(locations, l)
+				}
+			}
+			if len(locations) == 0 {
+				return nil, &core.APIError{Operation: op, Code: "NotFound", Message: "check location not found", Err: core.ErrNotFound}
+			}
+		}
+		out := &ListCheckAlarmHistoryOutput{Start: start, End: end, Items: []CheckAlarmTransition{}}
+		remaining := checkHistoryMaxTotal
+		for _, l := range locations {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if checkAlarmText(l.AlarmID, credentials) != l.AlarmID {
+				return nil, checkAlarmResponseError(op, "InvalidResponse")
+			}
+			q := url.Values{"start_time": {strconv.FormatInt(start.UnixMilli(), 10)}, "end_time": {strconv.FormatInt(end.UnixMilli(), 10)}}
+			if frequency > 0 {
+				q.Set("interval", strconv.Itoa(frequency))
+			}
+			var body struct {
+				Data *[]checkTransitionWire `json:"data"`
+			}
+			size, err := c.readCheckAlarmJSON(ctx, op, c.alarmRoute([]string{"alarms", "synthetic", "metrics", "mona", l.AlarmID, "histories"}, q), min(checkHistoryMaxBody, remaining), &body, &credentials)
 			if err != nil {
 				return nil, err
 			}
-			out.Items = append(out.Items, transition)
+			remaining -= size
+			if body.Data == nil {
+				return nil, checkAlarmResponseError(op, "InvalidResponse")
+			}
+			for _, item := range *body.Data {
+				transition, err := item.project(op, l, credentials)
+				if err != nil {
+					return nil, err
+				}
+				out.Items = append(out.Items, transition)
+			}
 		}
-	}
-	for i := range out.Items {
-		item := &out.Items[i]
-		for _, field := range []*string{&item.ID, &item.AlarmID, &item.LocationID, &item.LocationName, &item.OldState, &item.NewState} {
-			*field = checkAlarmText(*field, credentials)
+		for i := range out.Items {
+			item := &out.Items[i]
+			for _, field := range []*string{&item.ID, &item.AlarmID, &item.LocationID, &item.LocationName, &item.OldState, &item.NewState} {
+				*field = checkAlarmText(*field, credentials)
+			}
+			for j := range item.SubAlarms {
+				item.SubAlarms[j].State = checkAlarmText(item.SubAlarms[j].State, credentials)
+			}
 		}
-		for j := range item.SubAlarms {
-			item.SubAlarms[j].State = checkAlarmText(item.SubAlarms[j].State, credentials)
-		}
-	}
-	slices.SortStableFunc(out.Items, func(a, b CheckAlarmTransition) int {
-		if n := a.Timestamp.Compare(b.Timestamp); n != 0 {
-			return n
-		}
-		if n := strings.Compare(a.LocationID, b.LocationID); n != 0 {
-			return n
-		}
-		if n := strings.Compare(a.AlarmID, b.AlarmID); n != 0 {
-			return n
-		}
-		return strings.Compare(a.ID, b.ID)
+		slices.SortStableFunc(out.Items, func(a, b CheckAlarmTransition) int {
+			if n := a.Timestamp.Compare(b.Timestamp); n != 0 {
+				return n
+			}
+			if n := strings.Compare(a.LocationID, b.LocationID); n != 0 {
+				return n
+			}
+			if n := strings.Compare(a.AlarmID, b.AlarmID); n != 0 {
+				return n
+			}
+			return strings.Compare(a.ID, b.ID)
+		})
+		return out, nil
+
 	})
-	return out, nil
 }
 
 func (c *Client) checkHistoryRange(op string, in *ListCheckAlarmHistoryInput) (time.Time, time.Time, error) {
@@ -246,6 +252,10 @@ func (c *Client) readCheckAlarmJSON(ctx context.Context, op, route string, limit
 	if limit <= 0 {
 		return 0, checkAlarmResponseError(op, "ResponseLimitExceeded")
 	}
+	ctx, scope, scopeErr := monitorCredentialContext(ctx, credentials)
+	if scopeErr != nil {
+		return 0, &core.APIError{Operation: op, Code: "InvalidResponse", Message: "credential observation failed; response withheld", Err: scopeErr}
+	}
 	var sent []string
 	decoder := checkAlarmDecoder{out: out}
 	status, err := c.c.DoJSONStatus(ctx, transport.Request{
@@ -253,10 +263,15 @@ func (c *Client) readCheckAlarmJSON(ctx context.Context, op, route string, limit
 		Sensitive: true, WithholdMessage: "check alarm response withheld", SentCredentials: &sent, Redact: *credentials,
 		ClassifyError: func(status int, _ string) string { return core.ResolvedCode(status, "") },
 	}, &decoder)
-	if !credentials.add(sent) {
-		return 0, monitorReadError(op, status, "InvalidResponse", "check alarm credential safety limit exceeded", nil)
+	values, scopeErr := scope.Observe("")
+	*credentials = append((*credentials)[:0], values...)
+	if scopeErr != nil {
+		return 0, &core.APIError{Operation: op, Code: "InvalidResponse", Message: "credential observation failed; response withheld", Err: scopeErr}
 	}
 	if err != nil {
+		if limit := core.CredentialLimitError(op, err); limit != nil {
+			return 0, limit
+		}
 		if monitorReadSDKError(err) {
 			return 0, err
 		}

@@ -59,43 +59,44 @@ type SendChannelOTPOutput struct {
 // SendChannelOTP messages Address with a code and returns its reference and expiry.
 // Webhook needs no OTP and is refused before any request.
 func (c *Client) SendChannelOTP(ctx context.Context, in *SendChannelOTPInput) (out *SendChannelOTPOutput, err error) {
-	const op = "monitor.SendChannelOTP"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if !channelOTPTypes[in.Type] {
-		return nil, core.InvalidInput(op, "Type", "Email, Slack, SMS, or Telegram")
-	}
+	return core.Scoped(ctx, "monitor.SendChannelOTP", func(ctx context.Context) (out *SendChannelOTPOutput, err error) {
+		const op = "monitor.SendChannelOTP"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
+		}
+		if !channelOTPTypes[in.Type] {
+			return nil, core.InvalidInput(op, "Type", "Email, Slack, SMS, or Telegram")
+		}
 
-	headerField := encodeChannelHeaders(in.Headers)
-	ctx, privacy := monitorPrivateContext(ctx, channelSecrets(in.Address, in.Headers, headerField, "", "")...)
-	defer func() { err = redactChannelSecrets(err, privacy.values) }()
-	var resp struct {
-		Ref string `json:"ref"`
-		// ExpiredAt is epoch milliseconds; a float64 target decodes both a
-		// plain integer and an integral decimal such as 1.7e12, the same
-		// tolerance flexibleInt applies to other numeric fields in this
-		// package, without erroring on whichever shape the server sends.
-		ExpiredAt float64 `json:"expiredAt"`
-	}
-	req := transport.Request{
-		Operation: op,
-		Method:    http.MethodPost,
-		URL:       c.notificationRoute([]string{"notification", "otps"}, nil),
-		Body:      sendOTPBody{Type: in.Type, Address: in.Address, Header: headerField},
-		OK:        []int{200},
-	}
-	status, err := c.c.DoJSONStatus(ctx, req, &resp)
-	if err != nil {
-		return nil, err
-	}
-	if resp.Ref == "" {
-		return nil, &core.APIError{Operation: op, StatusCode: status, Message: "send otp response had no ref"}
-	}
-	if err := privacy.validate(op, status, resp.Ref, resp.Ref); err != nil {
-		return nil, err
-	}
-	return &SendChannelOTPOutput{Ref: resp.Ref, ExpiresAt: time.UnixMilli(int64(resp.ExpiredAt))}, nil
+		headerField := encodeChannelHeaders(in.Headers)
+		ctx, privacy := monitorPrivateContext(ctx, channelSecrets(in.Address, in.Headers, headerField, "", "")...)
+		var resp struct {
+			Ref string `json:"ref"`
+			// ExpiredAt is epoch milliseconds; a float64 target decodes both a
+			// plain integer and an integral decimal such as 1.7e12, the same
+			// tolerance flexibleInt applies to other numeric fields in this
+			// package, without erroring on whichever shape the server sends.
+			ExpiredAt float64 `json:"expiredAt"`
+		}
+		req := transport.Request{
+			Operation: op,
+			Method:    http.MethodPost,
+			URL:       c.notificationRoute([]string{"notification", "otps"}, nil),
+			Body:      sendOTPBody{Type: in.Type, Address: in.Address, Header: headerField},
+			OK:        []int{200},
+		}
+		status, err := c.c.DoJSONStatus(ctx, req, &resp)
+		if err != nil {
+			return nil, err
+		}
+		if resp.Ref == "" {
+			return nil, &core.APIError{Operation: op, StatusCode: status, Message: "send otp response had no ref"}
+		}
+		if err := privacy.validate(op, status, resp.Ref, resp.Ref); err != nil {
+			return nil, err
+		}
+		return &SendChannelOTPOutput{Ref: resp.Ref, ExpiresAt: time.UnixMilli(int64(resp.ExpiredAt))}, nil
+	})
 }
 
 // validateOTPBody is Validate OTP's request body, sent internally by

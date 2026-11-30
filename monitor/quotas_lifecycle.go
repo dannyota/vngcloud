@@ -154,7 +154,7 @@ func (c *Client) SetNotificationQuotaAutoRenew(ctx context.Context, in *SetNotif
 		return nil, err
 	}
 	result, err := c.runQuotaLifecycle(ctx, quotaLifecycleInput{op: op, kind: kind, enabled: *input.Enabled, maxPrice: input.MaxPrice, expectedID: input.ExpectedQuotaID})
-	return autoRenewQuotaOutput(result), err
+	return quotaPublicOutput(autoRenewQuotaOutput(result), err)
 }
 
 // SetSyntheticQuotaAutoRenew quotes and guards enable before sending once.
@@ -167,7 +167,7 @@ func (c *Client) SetSyntheticQuotaAutoRenew(ctx context.Context, in *SetSyntheti
 	}
 	input := *in
 	result, err := c.runQuotaLifecycle(ctx, quotaLifecycleInput{op: op, kind: "synthetic", enabled: *input.Enabled, maxPrice: input.MaxPrice, expectedID: input.ExpectedQuotaID})
-	return autoRenewQuotaOutput(result), err
+	return quotaPublicOutput(autoRenewQuotaOutput(result), err)
 }
 
 // DeleteNotificationQuota deletes an ACTIVE Email or SMS quota with auto-renew
@@ -184,7 +184,7 @@ func (c *Client) DeleteNotificationQuota(ctx context.Context, in *DeleteNotifica
 		return nil, err
 	}
 	result, err := c.runQuotaLifecycle(ctx, quotaLifecycleInput{op: op, kind: kind, delete: true, purge: input.Purge, expectedID: input.ExpectedQuotaID})
-	return deleteQuotaOutput(result), err
+	return quotaPublicOutput(deleteQuotaOutput(result), err)
 }
 
 // DeleteSyntheticQuota permanently deletes every synthetic check with its
@@ -200,7 +200,7 @@ func (c *Client) DeleteSyntheticQuota(ctx context.Context, in *DeleteSyntheticQu
 	if result == nil {
 		result = new(quotaWriteResult)
 	}
-	return deleteQuotaOutput(result), err
+	return quotaPublicOutput(deleteQuotaOutput(result), err)
 }
 func autoRenewQuotaOutput(result *quotaWriteResult) *SetQuotaAutoRenewOutput {
 	if result == nil {
@@ -268,7 +268,7 @@ func (c *Client) quoteSyntheticLifecycle(ctx context.Context, in quotaLifecycleI
 	if *t.price != 0 {
 		return lifecycleUnsupported(in.op, "paid synthetic auto-renew enable")
 	}
-	raw, _, err := c.quotaRequest(ctx, transport.Request{Operation: in.op, Method: http.MethodPost, URL: c.billingRoute("v2", []string{"synthetic", "prices", "created-price"}), Body: syntheticRenewQuoteBody{PackageID: t.quota.PackageID, Quantity: t.quantity, ResourceID: t.quota.ID}, Idempotent: true, OK: []int{200}}, credentials)
+	raw, _, err := c.quotaRequest(ctx, transport.Request{Operation: in.op, Method: http.MethodPost, URL: c.billingRoute("v2", []string{"synthetic", "prices", "created-price"}), Body: syntheticRenewQuoteBody{PackageID: t.quota.PackageID, Quantity: t.quantity, ResourceID: t.quota.ID}, Idempotent: true, SideEffectFree: true, OK: []int{200}}, credentials)
 	if err != nil {
 		return err
 	}
@@ -294,6 +294,12 @@ func (c *Client) lifecycleReconciler(in quotaLifecycleInput, t quotaLifecycleTer
 }
 
 func (c *Client) runQuotaLifecycle(ctx context.Context, in quotaLifecycleInput) (out *quotaWriteResult, err error) {
+	finalized := false
+	defer func() {
+		if !finalized {
+			c.finalizeQuota(nil, in.kind, in.op, &err, quotaWriteResult{}, nil)
+		}
+	}()
 	if err := c.validateQuotaLifecycle(in); err != nil {
 		return nil, err
 	}
@@ -301,28 +307,29 @@ func (c *Client) runQuotaLifecycle(ctx context.Context, in quotaLifecycleInput) 
 		return nil, err
 	}
 	defer c.quotaMu.release()
+	ctx, scope := c.quotaCredentialScope(ctx, in.kind)
 	credentials := new(monitorReadCredentials)
 	if attempt := c.quotaAttempts[in.kind]; attempt != nil && attempt.credentials != nil {
 		credentials = attempt.credentials
 	}
 	defer func() {
-		var api *core.APIError
-		if errors.As(err, &api) && api.Message == "quota credential safety limit exceeded" {
+		c.finalizeQuota(scope, in.kind, in.op, &err, quotaWriteResult{sent: "unknown"}, func(exhausted bool, values []string) {
+			if exhausted && out != nil {
+				*out = quotaWriteResult{}
+			}
 			if out != nil {
-				out.quota = nil
+				c.scrubQuotaWriteResult(out, values)
 			}
 			if attempt := c.quotaAttempts[in.kind]; attempt != nil {
-				attempt.result.quota = nil
+				c.scrubQuotaWriteResult(&attempt.result, values)
 			}
-		}
-		if out != nil {
-			c.scrubQuotaWriteResult(out, *credentials)
-		}
-		if attempt := c.quotaAttempts[in.kind]; attempt != nil {
-			c.scrubQuotaWriteResult(&attempt.result, *credentials)
-		}
+		})
+		finalized = true
 	}()
 	if attempt := c.quotaAttempts[in.kind]; attempt != nil {
+		if attempt.blocked || quotaScopeExhausted(scope) {
+			return nil, quotaBlockedError(in.op)
+		}
 		if in.kind == "synthetic" && attempt.result.sent != "" {
 			expected := in.expectedID
 			if expected == "" {
@@ -339,6 +346,9 @@ func (c *Client) runQuotaLifecycle(ctx context.Context, in quotaLifecycleInput) 
 		key.enabled = in.enabled
 		key.purge = in.purge
 		result, e, _ := c.reconcileQuotaAttempt(ctx, key)
+		if quotaScopeExhausted(scope) {
+			return result, e
+		}
 		if attempt.key.operation != in.op {
 			return nil, e
 		}
@@ -392,24 +402,24 @@ func (c *Client) runQuotaLifecycle(ctx context.Context, in quotaLifecycleInput) 
 		req.OK = []int{204}
 		bound = 60 * time.Second
 	}
-	attempt := &quotaAttempt{key: lifecycleAttemptKey(in, terms), credentials: credentials, bound: bound, result: quotaWriteResult{quota: copyLifecycleQuota(&terms.quota), stage: "prepared"}, reconcile: c.lifecycleReconciler(in, terms, credentials)}
-	raw, sendErr, definite := c.sendQuotaMutation(ctx, req, credentials)
+	attempt := &quotaAttempt{key: lifecycleAttemptKey(in, terms), credentials: credentials, scope: scope, bound: bound, result: quotaWriteResult{quota: copyLifecycleQuota(&terms.quota), stage: "prepared"}, reconcile: c.lifecycleReconciler(in, terms, credentials)}
+	raw, definite, sendErr := c.sendQuotaMutation(ctx, req, credentials)
 	if definite {
 		return nil, sendErr
 	}
 	attempt.result.stage = "sent"
 	c.recordQuotaAttempt(attempt)
 	if sendErr != nil {
-		return &attempt.result, quotaUnsettled(in.op, sendErr)
+		return &attempt.result, quotaPending(in.op, sendErr)
 	}
 	if len(raw) != 0 {
-		return &attempt.result, quotaUnsettled(in.op, quotaResponseError(in.op))
+		return &attempt.result, quotaPending(in.op, quotaResponseError(in.op))
 	}
 	_, err = c.waitQuotaAttempt(ctx, in.op, attempt.reconcile, bound)
 	if err != nil {
 		return &attempt.result, err
 	}
-	c.clearQuotaAttempt(in.kind)
+	c.completeQuotaAttempt(in.kind)
 	attempt.result.stage = "settled"
 	attempt.result.changed = !in.delete
 	return &attempt.result, nil
@@ -462,15 +472,21 @@ func (c *Client) readSyntheticDetail(ctx context.Context, op string, q Quota, cr
 
 func (c *Client) runSyntheticDelete(ctx context.Context, in quotaLifecycleInput) (out *quotaWriteResult, err error) {
 	out = new(quotaWriteResult)
+	finalized := false
 	defer func() {
-		if err != nil && out.stage != "sent" {
-			if _, key, _, ok := c.syntheticEarlyEvidence(); ok {
-				if in.expectedID != "" && core.CheckPathID(in.op, "ExpectedQuotaID", in.expectedID) == nil && in.expectedID != key.quotaID {
+		if !finalized {
+			c.finalizeQuota(nil, "synthetic", in.op, &err, quotaWriteResult{}, nil, func(a *quotaAttemptEvidence, blocked bool) {
+				if err == nil || out.stage == "sent" || a == nil {
+					return
+				}
+				if blocked {
+					err = errors.Join(err, quotaBlockedError(in.op))
+				} else if in.expectedID != "" && core.CheckPathID(in.op, "ExpectedQuotaID", in.expectedID) == nil && in.expectedID != a.key.quotaID {
 					err = errors.Join(err, core.ErrInvalidInput)
 				}
 				out = &quotaWriteResult{stage: "sent"}
-				err = quotaUnsettled(in.op, err)
-			}
+				err = quotaPending(in.op, err)
+			})
 		}
 	}()
 	if err = c.syntheticWriteProfile(in.op); err != nil {
@@ -490,35 +506,38 @@ func (c *Client) runSyntheticDelete(ctx context.Context, in quotaLifecycleInput)
 		return out, err
 	}
 	defer c.quotaMu.release()
+	ctx, scope := c.quotaCredentialScope(ctx, "synthetic")
 	credentials := new(monitorReadCredentials)
+	var evidence quotaWriteResult
 	defer func() {
-		var api *core.APIError
-		if errors.As(err, &api) && api.Message == "quota credential safety limit exceeded" {
-			out.quota = nil
-			if a := c.quotaAttempts["synthetic"]; a != nil {
-				a.result.quota = nil
-				a.result.orderID = ""
+		c.finalizeQuota(scope, "synthetic", in.op, &err, evidence, func(exhausted bool, values []string) {
+			if exhausted {
+				*out = quotaWriteResult{}
 			}
-		}
-		c.scrubQuotaWriteResult(out, *credentials)
-		if a := c.quotaAttempts["synthetic"]; a != nil {
-			c.scrubQuotaWriteResult(&a.result, *credentials)
-		}
+			c.scrubQuotaWriteResult(out, values)
+			if a := c.quotaAttempts["synthetic"]; a != nil {
+				c.scrubQuotaWriteResult(&a.result, values)
+			}
+		})
+		finalized = true
 	}()
 	if a := c.quotaAttempts["synthetic"]; a != nil {
-		if a.credentials != nil {
-			credentials = a.credentials
+		if a.blocked || quotaScopeExhausted(scope) {
+			return &quotaWriteResult{sent: a.result.sent, status: a.result.status, sentAt: a.result.sentAt}, quotaBlockedError(in.op)
 		}
 		out = &quotaWriteResult{quota: copyLifecycleQuota(a.result.quota), stage: "sent"}
 		resolution, e := c.waitQuotaAttempt(ctx, in.op, a.reconcile, a.bound)
+		if quotaScopeExhausted(scope) {
+			return out, errors.Join(e, quotaBlockedError(in.op))
+		}
 		mismatch := in.expectedID != a.key.quotaID
 		if e != nil {
 			if mismatch {
 				e = errors.Join(e, core.ErrInvalidInput)
 			}
-			return out, quotaUnsettled(in.op, e)
+			return out, quotaPending(in.op, e)
 		}
-		c.clearQuotaAttempt("synthetic")
+		c.completeQuotaAttempt("synthetic")
 		if mismatch || a.key.operation != in.op || a.key.purge != in.purge {
 			return new(quotaWriteResult), fmt.Errorf("%s: prior attempt changed intent: %w", in.op, core.ErrInvalidInput)
 		}
@@ -554,12 +573,16 @@ func (c *Client) runSyntheticDelete(ctx context.Context, in quotaLifecycleInput)
 	if err = ctx.Err(); err != nil {
 		return out, err
 	}
-	a := &quotaAttempt{key: lifecycleAttemptKey(in, terms), credentials: credentials, bound: 60 * time.Second, result: *out}
+	a := &quotaAttempt{key: lifecycleAttemptKey(in, terms), credentials: credentials, scope: scope, bound: 60 * time.Second, result: *out}
 	a.reconcile = func(ctx context.Context) (quotaAttemptResolution, error) {
 		_, absent, e := c.readSyntheticQuotaPresence(ctx, in.op, credentials)
 		return quotaAttemptResolution{confirmed: absent, quota: copyLifecycleQuota(&terms.quota)}, e
 	}
 	raw, status, sendErr, notSent := c.quotaRequestOutcome(ctx, transport.Request{Operation: in.op, Method: http.MethodDelete, URL: c.billingRoute("v1", []string{"synthetic", "quota"}), OK: []int{204}, Once: true, KeepObservedStatus: true}, credentials)
+	evidence = quotaWriteResult{sent: "unknown", status: status}
+	if status > 0 {
+		evidence.sent = "yes"
+	}
 	if notSent || sendErr != nil && status >= 400 && status < 500 {
 		return out, sendErr
 	}
@@ -572,16 +595,16 @@ func (c *Client) runSyntheticDelete(ctx context.Context, in quotaLifecycleInput)
 	a.result = *out
 	c.recordQuotaAttempt(a)
 	if sendErr != nil {
-		return out, quotaUnsettled(in.op, sendErr)
+		return out, quotaPending(in.op, sendErr)
 	}
 	if len(raw) != 0 {
-		return out, quotaUnsettled(in.op, quotaResponseError(in.op))
+		return out, quotaPending(in.op, quotaResponseError(in.op))
 	}
 	_, err = c.waitQuotaAttempt(ctx, in.op, a.reconcile, a.bound)
 	if err != nil {
 		return out, err
 	}
-	c.clearQuotaAttempt("synthetic")
+	c.completeQuotaAttempt("synthetic")
 	out.stage = "settled"
 	return out, nil
 }

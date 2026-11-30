@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"strings"
-	"sync"
 	"time"
 
 	"danny.vn/vngcloud/internal/core"
@@ -18,22 +17,11 @@ import (
 // MaxBody bounds security-group responses before capture or decoding.
 const MaxBody = 8 << 20
 
-type observerKey struct{}
 type componentKey struct{}
-
-// WithObserver shares the operation's credential history with nested quotes.
-func WithObserver(ctx context.Context, observe func(string) ([]string, error)) context.Context {
-	ctx = context.WithValue(ctx, observerKey{}, observe)
-	return transport.WithCredentialObserver(ctx, observe)
-}
 
 // Credentials snapshots all credentials observed by the enclosing operation.
 func Credentials(ctx context.Context) ([]string, error) {
-	observe, ok := ctx.Value(observerKey{}).(func(string) ([]string, error))
-	if !ok {
-		return nil, nil
-	}
-	return observe("")
+	return transport.Credentials(ctx)
 }
 
 // ComponentQuote marks a quote whose complete totals must be validated.
@@ -80,35 +68,13 @@ func ResponseContext(ctx context.Context) (context.Context, func([]byte) bool, c
 
 // OperationContext shares bounded credential history without changing operation deadlines.
 func OperationContext(ctx context.Context) (context.Context, func([]byte) bool) {
-	if observe, ok := ctx.Value(observerKey{}).(func(string) ([]string, error)); ok {
-		return ctx, func(raw []byte) bool { values, err := observe(""); return err != nil || Reflects(raw, values) }
+	if transport.CredentialScopeOf(ctx) == nil {
+		return ctx, func([]byte) bool { return true }
 	}
-	var mu sync.Mutex
-	var values []string
-	exhausted := false
-	observe := func(value string) ([]string, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		if exhausted {
-			return append([]string(nil), values...), InvalidResponse("", nil)
-		}
-		if value != "" {
-			found := false
-			for _, known := range values {
-				found = found || known == value
-			}
-			if !found {
-				if len(values) == 256 {
-					exhausted = true
-					return append([]string(nil), values...), InvalidResponse("", nil)
-				}
-				values = append(values, value)
-			}
-		}
-		return append([]string(nil), values...), nil
+	return ctx, func(raw []byte) bool {
+		values, err := transport.Credentials(ctx)
+		return err != nil || Reflects(raw, values)
 	}
-	ctx = WithObserver(ctx, observe)
-	return ctx, func(raw []byte) bool { values, err := observe(""); return err != nil || Reflects(raw, values) }
 }
 
 // ReadJSON applies the shared response bound before capture and checks raw data.

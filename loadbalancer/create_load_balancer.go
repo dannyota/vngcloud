@@ -136,15 +136,17 @@ func createLoadBalancerQuoteInfo(op string, in *CreateLoadBalancerInput) (map[st
 // fails here as it will at the create. It ignores Input.MaxPrice and
 // Input.NoWait, which govern only an actual create.
 func (c *Client) QuoteCreateLoadBalancer(ctx context.Context, in *CreateLoadBalancerInput) (*pricing.GetQuoteOutput, error) {
-	const op = "loadbalancer.QuoteCreateLoadBalancer"
-	info, err := createLoadBalancerQuoteInfo(op, in)
-	if err != nil {
-		return nil, err
-	}
-	return c.pricing.GetQuote(ctx, &pricing.GetQuoteInput{
-		ResourceType: pricing.ResourceLoadBalancer,
-		Action:       pricing.ActionCreate,
-		ResourceInfo: info,
+	return core.Scoped(ctx, "loadbalancer.QuoteCreateLoadBalancer", func(ctx context.Context) (*pricing.GetQuoteOutput, error) {
+		const op = "loadbalancer.QuoteCreateLoadBalancer"
+		info, err := createLoadBalancerQuoteInfo(op, in)
+		if err != nil {
+			return nil, err
+		}
+		return c.pricing.GetQuote(ctx, &pricing.GetQuoteInput{
+			ResourceType: pricing.ResourceLoadBalancer,
+			Action:       pricing.ActionCreate,
+			ResourceInfo: info,
+		})
 	})
 }
 
@@ -213,88 +215,87 @@ type createLoadBalancerBody struct {
 // not be readable yet. If it reaches ERROR instead, the returned error wraps
 // ErrFailed; if the bound runs out, or a read or a sleep fails, such as from
 // a canceled ctx, it wraps ErrNotSettled, whose message says the load
-// balancer was ordered and must not be ordered again. Either way the Output
-// is never nil: its LoadBalancer is the last one a read returned, or, if
-// none did, the fields the order itself sent. NoWait skips this wait and
-// returns that same fallback at once.
+// balancer was ordered and must not be ordered again. NoWait skips the wait.
 func (c *Client) CreateLoadBalancer(ctx context.Context, in *CreateLoadBalancerInput) (*CreateLoadBalancerOutput, error) {
-	const op = "loadbalancer.CreateLoadBalancer"
-	// checkCreateLoadBalancerInput runs core.CheckRequired first, so a nil in
-	// is refused here rather than dereferenced below: checkMaxPrice(in.MaxPrice)
-	// must never run before this, since in.MaxPrice would panic on a nil in.
-	if err := checkCreateLoadBalancerInput(op, in); err != nil {
-		return nil, err
-	}
-	info, err := createLoadBalancerQuoteInfo(op, in)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkMaxPrice(op, in.MaxPrice); err != nil {
-		return nil, err
-	}
+	return core.Scoped(ctx, "loadbalancer.CreateLoadBalancer", func(ctx context.Context) (*CreateLoadBalancerOutput, error) {
+		const op = "loadbalancer.CreateLoadBalancer"
+		// checkCreateLoadBalancerInput runs core.CheckRequired first, so a nil in
+		// is refused here rather than dereferenced below: checkMaxPrice(in.MaxPrice)
+		// must never run before this, since in.MaxPrice would panic on a nil in.
+		if err := checkCreateLoadBalancerInput(op, in); err != nil {
+			return nil, err
+		}
+		info, err := createLoadBalancerQuoteInfo(op, in)
+		if err != nil {
+			return nil, err
+		}
+		if err := checkMaxPrice(op, in.MaxPrice); err != nil {
+			return nil, err
+		}
 
-	price, err := c.quotedPrice(ctx, op, pricing.ActionCreate, info, false)
-	if err != nil {
-		return nil, err
-	}
-	if price > in.MaxPrice {
-		return nil, fmt.Errorf("%w: %s: quote %.0f VND exceeds MaxPrice %.0f VND", ErrPriceAboveMax, op, price, in.MaxPrice)
-	}
+		price, err := c.quotedPrice(ctx, op, pricing.ActionCreate, info, false)
+		if err != nil {
+			return nil, err
+		}
+		if price > in.MaxPrice {
+			return nil, fmt.Errorf("%w: %s: quote %.0f VND exceeds MaxPrice %.0f VND", ErrPriceAboveMax, op, price, in.MaxPrice)
+		}
 
-	projectID, err := c.c.RequireProjectID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var resp struct {
-		UUID string `json:"uuid"`
-	}
-	req := transport.Request{
-		Operation: op,
-		Method:    http.MethodPost,
-		URL:       c.lbURL([]string{projectID, "loadBalancers"}, nil),
-		Body: createLoadBalancerBody{
-			Name:         in.Name,
-			PackageID:    in.PackageID,
-			Scheme:       in.Scheme,
-			SubnetID:     in.SubnetID,
-			Type:         in.Type,
-			ZoneID:       in.ZoneID,
-			AutoScalable: false,
-			IsPoc:        false,
-		},
-		OK: httpStatusOKCreate,
-		// Once: a paid order must reach the server at most once. Without it,
-		// a 401 is retried with a refreshed token, and a 307 or 308 is
-		// followed by net/http, either of which would resend this POST and
-		// risk a second load balancer.
-		Once: true,
-	}
-	status, err := c.c.DoJSONStatus(ctx, req, &resp)
-	if err != nil {
-		return nil, wrapAmbiguousCreateErr(op, "list-load-balancers --name", err)
-	}
-	if resp.UUID == "" {
-		return nil, errCreateResponseNoID(op, status, "list-load-balancers --name")
-	}
+		projectID, err := c.c.RequireProjectID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		var resp struct {
+			UUID string `json:"uuid"`
+		}
+		req := transport.Request{
+			Operation: op,
+			Method:    http.MethodPost,
+			URL:       c.lbURL([]string{projectID, "loadBalancers"}, nil),
+			Body: createLoadBalancerBody{
+				Name:         in.Name,
+				PackageID:    in.PackageID,
+				Scheme:       in.Scheme,
+				SubnetID:     in.SubnetID,
+				Type:         in.Type,
+				ZoneID:       in.ZoneID,
+				AutoScalable: false,
+				IsPoc:        false,
+			},
+			OK: httpStatusOKCreate,
+			// Once: a paid order must reach the server at most once. Without it,
+			// a 401 is retried with a refreshed token, and a 307 or 308 is
+			// followed by net/http, either of which would resend this POST and
+			// risk a second load balancer.
+			Once: true,
+		}
+		status, err := c.c.DoJSONStatus(ctx, req, &resp)
+		if err != nil {
+			return nil, wrapAmbiguousCreateErr(op, "list-load-balancers --name", err)
+		}
+		if resp.UUID == "" {
+			return nil, errCreateResponseNoID(op, status, "list-load-balancers --name")
+		}
 
-	fallback := LoadBalancer{
-		UUID:               resp.UUID,
-		Name:               in.Name,
-		PackageID:          in.PackageID,
-		Type:               in.Type,
-		LoadBalancerSchema: in.Scheme,
-		PrivateSubnetID:    in.SubnetID,
-		ZoneID:             in.ZoneID,
-	}
-	if in.NoWait {
-		return &CreateLoadBalancerOutput{LoadBalancer: fallback, QuotedPrice: price}, nil
-	}
+		fallback := LoadBalancer{
+			UUID:               resp.UUID,
+			Name:               in.Name,
+			PackageID:          in.PackageID,
+			Type:               in.Type,
+			LoadBalancerSchema: in.Scheme,
+			PrivateSubnetID:    in.SubnetID,
+			ZoneID:             in.ZoneID,
+		}
+		if in.NoWait {
+			return &CreateLoadBalancerOutput{LoadBalancer: fallback, QuotedPrice: price}, nil
+		}
 
-	settled, waitErr := c.waitLoadBalancerCreated(ctx, op, resp.UUID)
-	if settled == nil {
-		settled = &fallback
-	}
-	return &CreateLoadBalancerOutput{LoadBalancer: *settled, QuotedPrice: price}, waitErr
+		settled, waitErr := c.waitLoadBalancerCreated(ctx, op, resp.UUID)
+		if settled == nil {
+			settled = &fallback
+		}
+		return &CreateLoadBalancerOutput{LoadBalancer: *settled, QuotedPrice: price}, waitErr
+	})
 }
 
 // waitLoadBalancerCreated is CreateLoadBalancer's post-create wait unless

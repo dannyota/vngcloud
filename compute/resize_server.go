@@ -58,19 +58,21 @@ func buildResizeServerBody(op string, in *ResizeServerInput) (resizeServerBody, 
 // with ActionResize. It ignores Input.MaxPrice and Input.NoWait, which
 // govern only an actual resize.
 func (c *Client) QuoteResizeServer(ctx context.Context, in *ResizeServerInput) (*pricing.GetQuoteOutput, error) {
-	const op = "compute.QuoteResizeServer"
-	body, err := buildResizeServerBody(op, in)
-	if err != nil {
-		return nil, err
-	}
-	info, err := core.QuoteResourceInfo(body)
-	if err != nil {
-		return nil, err
-	}
-	return c.serverQuote(ctx, &pricing.GetQuoteInput{
-		ResourceType: pricing.ResourceServer,
-		Action:       pricing.ActionResize,
-		ResourceInfo: info,
+	return core.Scoped(ctx, "compute.QuoteResizeServer", func(ctx context.Context) (*pricing.GetQuoteOutput, error) {
+		const op = "compute.QuoteResizeServer"
+		body, err := buildResizeServerBody(op, in)
+		if err != nil {
+			return nil, err
+		}
+		info, err := core.QuoteResourceInfo(body)
+		if err != nil {
+			return nil, err
+		}
+		return c.serverQuote(ctx, &pricing.GetQuoteInput{
+			ResourceType: pricing.ResourceServer,
+			Action:       pricing.ActionResize,
+			ResourceInfo: info,
+		})
 	})
 }
 
@@ -111,80 +113,84 @@ type ResizeServerOutput struct {
 // holding the pre-resize read. Output retains the signed quote after an
 // ambiguous send or failed wait.
 func (c *Client) ResizeServer(ctx context.Context, in *ResizeServerInput) (out *ResizeServerOutput, err error) {
-	ctx, scope := serverOperationContext(ctx)
-	defer finishServerOperation(scope, "compute.ResizeServer", &out, &err)
-	const op = "compute.ResizeServer"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if err := core.CheckMaxPrice(op, in.MaxPrice); err != nil {
-		return nil, err
-	}
-	body, err := buildResizeServerBody(op, in)
-	if err != nil {
-		return nil, err
-	}
+	var responseScope *serverResponseScope
 
-	current, err := c.GetServer(ctx, &GetServerInput{ServerID: in.ServerID})
-	if err != nil {
-		return nil, err
-	}
-	if current.Server.Flavor.FlavorID == in.FlavorID {
-		return nil, core.InvalidInput(op, "FlavorID", "a flavor different from the server current flavor")
-	}
-	if !strings.EqualFold(current.Server.Status, serverStatusActive) && !strings.EqualFold(current.Server.Status, serverStatusStopped) {
-		return nil, fmt.Errorf("%w: %s: server %s is %q", ErrUnexpectedStatus, op, in.ServerID, current.Server.Status)
-	}
-
-	info, err := core.QuoteResourceInfo(body)
-	if err != nil {
-		return nil, err
-	}
-	quote, err := c.serverQuote(ctx, &pricing.GetQuoteInput{
-		ResourceType: pricing.ResourceServer,
-		Action:       pricing.ActionResize,
-		ResourceInfo: info,
-	})
-	if err != nil {
-		return nil, err
-	}
-	// Credits pass every valid MaxPrice; the shared guard stays positive-only.
-	if quote.OptimumPrice >= 0 {
-		if err := core.CheckPriceAboveMax(op, quote.OptimumPrice, in.MaxPrice); err != nil {
+	return core.Scoped(ctx, "compute.ResizeServer", func(ctx context.Context) (out *ResizeServerOutput, err error) {
+		ctx, scope := serverOperationContext(ctx)
+		responseScope = scope
+		const op = "compute.ResizeServer"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
+		}
+		if err := core.CheckMaxPrice(op, in.MaxPrice); err != nil {
+			return nil, err
+		}
+		body, err := buildResizeServerBody(op, in)
+		if err != nil {
 			return nil, err
 		}
 
-	}
-
-	projectID, err := c.c.RequireProjectID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var notSent bool
-	req := transport.Request{
-		Operation: op,
-		Method:    http.MethodPut,
-		URL:       c.computeURL("v2", []string{projectID, "servers", in.ServerID, "resize"}, nil),
-		Body:      body,
-		OK:        []int{202},
-		Once:      true,
-		NotSent:   &notSent,
-	}
-	if err := c.doServerJSON(ctx, req, nil); err != nil {
-		if notSent || is4xxAPIError(err) {
+		current, err := c.GetServer(ctx, &GetServerInput{ServerID: in.ServerID})
+		if err != nil {
 			return nil, err
 		}
-		return &ResizeServerOutput{Server: current.Server, QuotedAdjustment: quote.OptimumPrice}, fmt.Errorf("%w: %s: server %s: call GetServer to check its status: %w", ErrNotSettled, op, in.ServerID, err)
-	}
+		if current.Server.Flavor.FlavorID == in.FlavorID {
+			return nil, core.InvalidInput(op, "FlavorID", "a flavor different from the server current flavor")
+		}
+		if !strings.EqualFold(current.Server.Status, serverStatusActive) && !strings.EqualFold(current.Server.Status, serverStatusStopped) {
+			return nil, fmt.Errorf("%w: %s: server %s is %q", ErrUnexpectedStatus, op, in.ServerID, current.Server.Status)
+		}
 
-	if in.NoWait {
-		return &ResizeServerOutput{Server: current.Server, QuotedAdjustment: quote.OptimumPrice}, nil
-	}
-	settled, waitErr := c.waitServerResized(ctx, op, in.ServerID, in.FlavorID)
-	if settled == nil {
-		settled = &current.Server
-	}
-	return &ResizeServerOutput{Server: *settled, QuotedAdjustment: quote.OptimumPrice}, waitErr
+		info, err := core.QuoteResourceInfo(body)
+		if err != nil {
+			return nil, err
+		}
+		quote, err := c.serverQuote(ctx, &pricing.GetQuoteInput{
+			ResourceType: pricing.ResourceServer,
+			Action:       pricing.ActionResize,
+			ResourceInfo: info,
+		})
+		if err != nil {
+			return nil, err
+		}
+		// Credits pass every valid MaxPrice; the shared guard stays positive-only.
+		if quote.OptimumPrice >= 0 {
+			if err := core.CheckPriceAboveMax(op, quote.OptimumPrice, in.MaxPrice); err != nil {
+				return nil, err
+			}
+
+		}
+
+		projectID, err := c.c.RequireProjectID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		var notSent bool
+		req := transport.Request{
+			Operation: op,
+			Method:    http.MethodPut,
+			URL:       c.computeURL("v2", []string{projectID, "servers", in.ServerID, "resize"}, nil),
+			Body:      body,
+			OK:        []int{202},
+			Once:      true,
+			NotSent:   &notSent,
+		}
+		if err := c.doServerJSON(ctx, req, nil); err != nil {
+			if notSent || is4xxAPIError(err) {
+				return nil, err
+			}
+			return &ResizeServerOutput{Server: current.Server, QuotedAdjustment: quote.OptimumPrice}, fmt.Errorf("%w: %s: server %s: call GetServer to check its status: %w", ErrNotSettled, op, in.ServerID, err)
+		}
+
+		if in.NoWait {
+			return &ResizeServerOutput{Server: current.Server, QuotedAdjustment: quote.OptimumPrice}, nil
+		}
+		settled, waitErr := c.waitServerResized(ctx, op, in.ServerID, in.FlavorID)
+		if settled == nil {
+			settled = &current.Server
+		}
+		return &ResizeServerOutput{Server: *settled, QuotedAdjustment: quote.OptimumPrice}, waitErr
+	}, serverFinalizer[ResizeServerOutput](&responseScope, "compute.ResizeServer"))
 }
 
 // waitServerResized is ResizeServer's post-resize wait unless NoWait is
@@ -192,8 +198,7 @@ func (c *Client) ResizeServer(ctx context.Context, in *ResizeServerInput) (out *
 // wantFlavorID with Status ACTIVE or STOPPED (settled), or ERROR (failed);
 // any other outcome keeps it polling.
 func (c *Client) waitServerResized(ctx context.Context, op, serverID, wantFlavorID string) (result *Server, resultErr error) {
-	ctx, scope := serverOperationContext(ctx)
-	defer finishServerOperation(scope, op, &result, &resultErr)
+	ctx, _ = serverOperationContext(ctx)
 	var server *Server
 	err := poll(ctx, c.now, c.sleep, serverResizeBound,
 		func(ctx context.Context) (bool, error) {

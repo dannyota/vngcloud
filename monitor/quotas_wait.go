@@ -40,21 +40,21 @@ func (c *Client) waitQuotaAttempt(ctx context.Context, op string, read func(cont
 	deadline := c.now().Add(bound)
 	for {
 		if err := ctx.Err(); err != nil {
-			return quotaAttemptResolution{}, quotaUnsettled(op, err)
+			return quotaAttemptResolution{}, quotaPending(op, err)
 		}
 		if !c.now().Before(deadline) {
-			return quotaAttemptResolution{}, quotaUnsettled(op, context.DeadlineExceeded)
+			return quotaAttemptResolution{}, quotaPending(op, context.DeadlineExceeded)
 		}
 		result, err := read(ctx)
 		// Even a successful late read cannot fulfill an expired wait.
 		if cause := ctx.Err(); cause != nil {
-			return quotaAttemptResolution{}, quotaUnsettled(op, cause)
+			return quotaAttemptResolution{}, quotaPending(op, errors.Join(cause, err))
 		}
 		if !c.now().Before(deadline) {
-			return quotaAttemptResolution{}, quotaUnsettled(op, context.DeadlineExceeded)
+			return quotaAttemptResolution{}, quotaPending(op, errors.Join(context.DeadlineExceeded, err))
 		}
 		if err != nil {
-			return quotaAttemptResolution{}, quotaUnsettled(op, err)
+			return quotaAttemptResolution{}, quotaPending(op, err)
 		}
 		if result.rejected != nil {
 			return result, result.rejected
@@ -66,9 +66,9 @@ func (c *Client) waitQuotaAttempt(ctx context.Context, op string, read func(cont
 		delay := min(quotaPollInterval, remaining)
 		if err := c.sleep(ctx, delay); err != nil {
 			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-				return quotaAttemptResolution{}, quotaUnsettled(op, err)
+				return quotaAttemptResolution{}, quotaPending(op, err)
 			}
-			return quotaAttemptResolution{}, quotaUnsettled(op, monitorReadCause(err))
+			return quotaAttemptResolution{}, quotaPending(op, monitorReadCause(err))
 		}
 	}
 }

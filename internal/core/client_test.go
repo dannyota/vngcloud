@@ -342,3 +342,11 @@ func TestClientEndpointReturnsCDN(t *testing.T) {
 		t.Fatalf("Endpoint(ProductCDN) = %s, want https://vcdn.example/", got)
 	}
 }
+
+func TestCredentialLimitTransportErrorMapping(t *testing.T) {
+	err := wrapTransportErr(&transport.APIError{Operation: "test.Read", Code: "InvalidResponse", Message: "credential observation failed; response withheld", Err: transport.ErrCredentialLimit})
+	var api *APIError
+	if !errors.Is(err, transport.ErrCredentialLimit) || !errors.As(err, &api) || api.Code != "InvalidResponse" || api.Retryable {
+		t.Fatalf("mapped error = %v", err)
+	}
+}

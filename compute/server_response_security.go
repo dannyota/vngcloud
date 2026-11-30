@@ -8,7 +8,6 @@ import (
 	"io"
 	"reflect"
 	"strings"
-	"sync"
 	"time"
 
 	"danny.vn/vngcloud/internal/core"
@@ -19,7 +18,6 @@ import (
 
 const serverMaxBody = 8 << 20
 const serverReadBound = 30 * time.Second
-const serverCredentialLimit = 256
 
 func (c *Client) serverQuote(ctx context.Context, in *pricing.GetQuoteInput) (*pricing.GetQuoteOutput, error) {
 	ctx, cancel := context.WithTimeout(ctx, serverReadBound)
@@ -30,51 +28,29 @@ func (c *Client) serverQuote(ctx context.Context, in *pricing.GetQuoteInput) (*p
 type serverResponseScopeKey struct{}
 
 type serverResponseScope struct {
-	mu          sync.Mutex
-	credentials []string
-	secrets     []string
-	exhausted   bool
+	observer *transport.CredentialScope
 }
 
 func serverOperationContext(ctx context.Context) (context.Context, *serverResponseScope) {
-	if scope, ok := ctx.Value(serverResponseScopeKey{}).(*serverResponseScope); ok {
+	if scope, ok := ctx.Value(serverResponseScopeKey{}).(*serverResponseScope); ok && scope.observer != nil {
 		return ctx, scope
 	}
-	scope := &serverResponseScope{}
+	observer := transport.CredentialScopeOf(ctx)
+	scope := &serverResponseScope{observer: observer}
 	ctx = context.WithValue(ctx, serverResponseScopeKey{}, scope)
-	return transport.WithCredentialObserver(ctx, scope.observe), scope
+	return ctx, scope
 }
 
 func (s *serverResponseScope) observe(credential string) ([]string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.exhausted {
-		return nil, invalidServerResponse("", 0, nil)
+	if s.observer == nil {
+		return nil, errors.New("credential scope missing")
 	}
-	if credential != "" {
-		found := false
-		for _, sent := range s.credentials {
-			found = found || sent == credential
-		}
-		if !found {
-			if len(s.credentials) == serverCredentialLimit {
-				s.exhausted = true
-				return nil, invalidServerResponse("", 0, nil)
-			}
-			s.credentials = append(s.credentials, credential)
-		}
-	}
-	values := append([]string(nil), s.credentials...)
-	return append(values, s.secrets...), nil
+	return s.observer.Observe(credential)
 }
 
 func (s *serverResponseScope) addSecrets(values ...string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	for _, value := range values {
-		if value != "" {
-			s.secrets = append(s.secrets, value)
-		}
+		_, _ = s.observe(value)
 	}
 }
 
@@ -83,6 +59,10 @@ func (s *serverResponseScope) unsafe(raw []byte) bool {
 	if err != nil {
 		return true
 	}
+	return unsafeServerRaw(raw, values)
+}
+
+func unsafeServerRaw(raw []byte, values []string) bool {
 	for _, value := range values {
 		if bytes.Contains(raw, []byte(value)) {
 			return true
@@ -109,18 +89,18 @@ func invalidServerResponse(op string, status int, cause error) error {
 	return &core.APIError{Operation: op, StatusCode: status, Code: "InvalidResponse", Message: "invalid server response; body withheld", Err: cause}
 }
 
-func finishServerOperation[T any](scope *serverResponseScope, op string, out **T, resultErr *error) {
-	scope.mu.Lock()
-	values := append([]string(nil), scope.credentials...)
-	values = append(values, scope.secrets...)
-	exhausted := scope.exhausted
-	scope.mu.Unlock()
-	raw, marshalErr := json.Marshal(*out)
-	if exhausted || marshalErr != nil || scope.unsafe(raw) || serverValueReflectsCredentials(reflect.ValueOf(*out), values) {
-		*out = nil
-		*resultErr = errors.Join(*resultErr, invalidServerResponse(op, 0, nil))
+func serverFinalizer[T any](scope **serverResponseScope, op string) core.ScopedFinalizer[T] {
+	return func(values []string, _ bool, exhausted bool, out **T, resultErr *error) {
+		if exhausted || *scope == nil {
+			return
+		}
+		raw, marshalErr := json.Marshal(*out)
+		if marshalErr != nil || unsafeServerRaw(raw, values) || serverValueReflectsCredentials(reflect.ValueOf(*out), values) {
+			*out = nil
+			*resultErr = errors.Join(*resultErr, invalidServerResponse(op, 0, nil))
+		}
+		*resultErr, _ = sanitizeServerCause(*resultErr, values, (*scope).safeAPIMetadata)
 	}
-	*resultErr, _ = sanitizeServerCause(*resultErr, values, scope.safeAPIMetadata)
 }
 
 // JSON omits PublicIP, so final output checks must inspect Go values directly.
@@ -176,7 +156,7 @@ func sanitizeServerCause(err error, credentials []string, allowAPI func(*core.AP
 		safe.Message = transport.RedactErrorText(cause.Message, credentials...)
 		// APIError can regenerate fixed cause text or a numeric status. Keep
 		// identities separate when its rendered metadata is unsafe.
-		if !allowAPI(&safe) || changed || childChanged || safe.Operation != cause.Operation || safe.Code != cause.Code || safe.Message != cause.Message {
+		if !serverAPIMetadataSafe(&safe, credentials) || changed || childChanged || safe.Operation != cause.Operation || safe.Code != cause.Code || safe.Message != cause.Message {
 			result := new(serverResponseError)
 			result.message = transport.RedactErrorText(safe.Error(), credentials...)
 			result.cause = safe.Err
@@ -239,7 +219,11 @@ func (s *serverResponseScope) safeAPIMetadata(api *core.APIError) bool {
 		return false
 	}
 	credentials, err := s.observe("")
-	if err != nil {
+	return err == nil && serverAPIMetadataSafe(api, credentials)
+}
+
+func serverAPIMetadataSafe(api *core.APIError, credentials []string) bool {
+	if api == nil {
 		return false
 	}
 	for _, text := range []string{api.Error(), api.Operation, api.Code, api.Message} {
@@ -299,6 +283,9 @@ func (c *Client) doServerJSON(ctx context.Context, req transport.Request, out an
 
 func (c *Client) doServerJSONStatus(ctx context.Context, req transport.Request, out any) (int, error) {
 	ctx, scope := serverOperationContext(ctx)
+	if scope.observer == nil {
+		return 0, invalidServerResponse(req.Operation, 0, errors.New("credential scope missing"))
+	}
 	req.MaxBody = serverMaxBody
 	req.Sensitive = true
 	req.NoRedirect = true

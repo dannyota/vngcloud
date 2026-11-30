@@ -1,23 +1,28 @@
 package network
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"reflect"
 
+	"danny.vn/vngcloud/internal/core"
 	"danny.vn/vngcloud/internal/floatingip"
 )
 
-func finishRouteOperation[T any](ctx context.Context, op string, out **T, resultErr *error) {
-	values, scopeErr := floatingip.Credentials(ctx)
-	raw, marshalErr := json.Marshal(*out)
-	if scopeErr != nil || marshalErr != nil || floatingip.Reflects(raw, values) || natValueReflectsCredentials(reflect.ValueOf(*out), values) {
-		if *out != nil {
-			*resultErr = errors.Join(*resultErr, ErrNotSettled)
+func routeFinalizer[T any](op string) core.ScopedFinalizer[T] {
+	return func(values []string, _ bool, exhausted bool, out **T, resultErr *error) {
+		if exhausted {
+			*out = nil
+			return
 		}
-		*out = nil
-		*resultErr = errors.Join(*resultErr, invalidInventory(op))
+		raw, marshalErr := json.Marshal(*out)
+		if marshalErr != nil || floatingip.Reflects(raw, values) || natValueReflectsCredentials(reflect.ValueOf(*out), values) {
+			if *out != nil {
+				*resultErr = errors.Join(*resultErr, ErrNotSettled)
+			}
+			*out = nil
+			*resultErr = errors.Join(*resultErr, invalidInventory(op))
+		}
+		*resultErr = sanitizeServerError(*resultErr, values)
 	}
-	*resultErr = sanitizeServerError(*resultErr, values)
 }

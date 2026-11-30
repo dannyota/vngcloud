@@ -134,7 +134,7 @@ func TestNotificationFrozenTermsAndGuard(t *testing.T) {
 	c := notificationQuoteClient(t, `[{"id":"opaque/package","name":"p","price":110000,"amount":20}]`, "", `{"optimumPrice":100000}`, &calls)
 	in := &CreateNotificationQuotaInput{Kind: "Email", PackageID: "opaque/package"}
 	var credentials monitorReadCredentials
-	terms, err := c.prepareNotificationCreate(context.Background(), "monitor.test", in, &credentials)
+	terms, err := c.prepareNotificationCreate(monitorTestContext(), "monitor.test", in, &credentials)
 	if err != nil {
 		t.Fatal(err)
 	}

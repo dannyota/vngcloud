@@ -241,38 +241,44 @@ type DeleteServerGroupOutput struct{}
 // The delete itself is taken as synchronous: the Output is {} once the 204
 // response comes back. DELETE keeps the transport's normal retries.
 func (c *Client) DeleteServerGroup(ctx context.Context, in *DeleteServerGroupInput) (*DeleteServerGroupOutput, error) {
-	const op = "compute.DeleteServerGroup"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if err := core.CheckPathID(op, "ServerGroupID", in.ServerGroupID); err != nil {
-		return nil, err
-	}
+	var responseScope *serverResponseScope
 
-	groups, err := c.ListServerGroups(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	for _, group := range groups.Items {
-		if group.UUID == in.ServerGroupID && len(group.Servers) > 0 {
-			return nil, fmt.Errorf("%w: %s: server group %s has %d server(s) attached", ErrServerGroupInUse, op, in.ServerGroupID, len(group.Servers))
+	return core.Scoped(ctx, "compute.DeleteServerGroup", func(ctx context.Context) (*DeleteServerGroupOutput, error) {
+		ctx, responseScope = serverOperationContext(ctx)
+
+		const op = "compute.DeleteServerGroup"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
 		}
-	}
+		if err := core.CheckPathID(op, "ServerGroupID", in.ServerGroupID); err != nil {
+			return nil, err
+		}
 
-	projectID, err := c.c.RequireProjectID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	req := transport.Request{
-		Operation: op,
-		Method:    http.MethodDelete,
-		URL:       c.computeURL("v2", []string{projectID, "serverGroups", in.ServerGroupID}, nil),
-		OK:        []int{204},
-	}
-	if err := c.c.DoJSON(ctx, req, nil); err != nil {
-		return nil, wrapServerGroupInUse(err)
-	}
-	return &DeleteServerGroupOutput{}, nil
+		groups, err := c.ListServerGroups(ctx, nil)
+		if err != nil {
+			return nil, err
+		}
+		for _, group := range groups.Items {
+			if group.UUID == in.ServerGroupID && len(group.Servers) > 0 {
+				return nil, fmt.Errorf("%w: %s: server group %s has %d server(s) attached", ErrServerGroupInUse, op, in.ServerGroupID, len(group.Servers))
+			}
+		}
+
+		projectID, err := c.c.RequireProjectID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		req := transport.Request{
+			Operation: op,
+			Method:    http.MethodDelete,
+			URL:       c.computeURL("v2", []string{projectID, "serverGroups", in.ServerGroupID}, nil),
+			OK:        []int{204},
+		}
+		if err := c.c.DoJSON(ctx, req, nil); err != nil {
+			return nil, wrapServerGroupInUse(err)
+		}
+		return &DeleteServerGroupOutput{}, nil
+	}, serverFinalizer[DeleteServerGroupOutput](&responseScope, "compute.DeleteServerGroup"))
 }
 
 // wrapServerGroupInUse rewraps err with ErrServerGroupInUse when it is a

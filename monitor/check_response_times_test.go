@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -434,5 +435,51 @@ func TestCheckResponseTimesRejectsOutOfRangeUTCPoint(t *testing.T) {
 	var api *core.APIError
 	if out != nil || !errors.As(err, &api) || api.Code != "InvalidResponse" {
 		t.Fatalf("out=%v err=%v", out, err)
+	}
+}
+
+type blockingResponseTokens struct {
+	entered, resume chan struct{}
+	calls           atomic.Int32
+}
+
+func (s *blockingResponseTokens) Token(context.Context) (transport.Token, error) {
+	if s.calls.Add(1) == 2 {
+		close(s.entered)
+		<-s.resume
+	}
+	return transport.Token{AccessToken: "synthetic-token"}, nil
+}
+
+func (*blockingResponseTokens) Invalidate(string) {}
+
+func TestCheckResponseTimesScreensConcurrentCredentialAtHandoff(t *testing.T) {
+	var statistics atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/uptimes/") {
+			_, _ = w.Write([]byte(responseSnapshot))
+			return
+		}
+		statistics.Add(1)
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	defer server.Close()
+	entered, resume := make(chan struct{}), make(chan struct{})
+	source := &blockingResponseTokens{entered: entered, resume: resume}
+	c := New(core.NewTestConfig("hcm-3", "", endpoints.Set{Monitor: server.URL + "/"}, transport.New(transport.Config{HTTPClient: server.Client(), TokenSource: source})))
+	c.now = func() time.Time { return time.Date(2000, 1, 2, 0, 0, 0, 0, time.UTC) }
+	ctx, scope := transport.WithCredentialScope(context.Background())
+	result := make(chan error, 1)
+	go func() {
+		_, err := c.ListCheckResponseTimes(ctx, &ListCheckResponseTimesInput{CheckID: "chk-1"})
+		result <- err
+	}()
+	<-entered
+	_, _ = scope.Observe("alarm-1")
+	close(resume)
+	var api *core.APIError
+	err := <-result
+	if !errors.As(err, &api) || api.Code != "InvalidResponse" || statistics.Load() != 0 {
+		t.Fatalf("err=%v statistics=%d", err, statistics.Load())
 	}
 }

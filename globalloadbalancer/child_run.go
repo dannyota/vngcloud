@@ -24,6 +24,7 @@ type run struct {
 	c     *Client
 	op    string
 	creds []string
+	scope *transport.CredentialScope
 
 	internalError bool
 }
@@ -49,7 +50,10 @@ func (r *run) invalidResponse() error {
 	return &vngcloud.APIError{Operation: r.op, StatusCode: http.StatusOK, Code: "InvalidResponse", Message: "response failed validation; body withheld"}
 }
 
-func sanitizeChildError(err error) error {
+func sanitizeChildError(op string, err error) error {
+	if limit := core.CredentialLimitError(op, err); limit != nil {
+		return limit
+	}
 	var api *vngcloud.APIError
 	if !errors.As(err, &api) {
 		return err
@@ -98,24 +102,25 @@ func (r *run) leaksOutput(out any) bool {
 	return err != nil || r.tainted(string(raw))
 }
 
-func finishOutput[T any](r *run, out *T, err error) (*T, error) {
-	if out != nil && r.leaksOutput(out) {
-		return nil, notSettled("output withheld")
-	}
-	return out, err
-}
-
 var errTaintedRequest = errors.New("a request value contains a credential")
 
 func (r *run) guard(ctx context.Context, texts ...string) context.Context {
-	return transport.WithCredentialObserver(ctx, func(credential string) ([]string, error) {
-		if credential != "" {
-			r.remember([]string{credential})
-		}
+	if r.scope == nil {
+		r.scope = transport.CredentialScopeOf(ctx)
+	}
+	if r.scope == nil {
+		return transport.WithCredentialScreen(ctx, func([]string) error { return errTaintedRequest })
+	}
+	for _, value := range r.creds {
+		_, _ = r.scope.Observe(value)
+	}
+	ctx = transport.ContextWithCredentialScope(ctx, r.scope)
+	return transport.WithCredentialScreen(ctx, func(values []string) error {
+		r.remember(values)
 		if r.tainted(texts...) {
-			return nil, errTaintedRequest
+			return errTaintedRequest
 		}
-		return slices.Clone(r.creds), nil
+		return nil
 	})
 }
 
@@ -151,11 +156,14 @@ func (r *run) get(ctx context.Context, url string, out any) error {
 		return refuse(errTaintedRequest.Error())
 	}
 	if err != nil {
+		if limit := core.CredentialLimitError(r.op, err); limit != nil {
+			return limit
+		}
 		var api *vngcloud.APIError
 		if errors.As(err, &api) && api.StatusCode < 400 {
 			return r.invalidResponse()
 		}
-		return sanitizeChildError(err)
+		return sanitizeChildError(r.op, err)
 	}
 	return r.decode(raw, out)
 }
@@ -177,11 +185,14 @@ func (r *run) send(ctx context.Context, method, url string, body any, accept *js
 	if err == nil {
 		return nil
 	}
+	if limit := core.CredentialLimitError(r.op, err); limit != nil {
+		return limit
+	}
 	if errors.Is(err, errTaintedRequest) {
 		return refuse(errTaintedRequest.Error())
 	}
 	if definitiveWriteError(err, notSent) {
-		return sanitizeChildError(err)
+		return sanitizeChildError(r.op, err)
 	}
 	return notSettled("request unconfirmed")
 }

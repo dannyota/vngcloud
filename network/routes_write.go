@@ -190,49 +190,50 @@ type AddRouteOutput struct {
 // itself is sent, it is not resent on a rerun; AddRoute simply reads the
 // table again from the start.
 func (c *Client) AddRoute(ctx context.Context, in *AddRouteInput) (out *AddRouteOutput, err error) {
-	ctx, _ = floatingip.OperationContext(ctx)
-	defer finishRouteOperation(ctx, "network.AddRoute", &out, &err)
-	const op = "network.AddRoute"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if err := core.CheckPathID(op, "RouteTableID", in.RouteTableID); err != nil {
-		return nil, err
-	}
-	if err := checkRouteDestinationCIDR(op, in.DestinationCIDR); err != nil {
-		return nil, err
-	}
-	if err := checkRouteTarget(op, in.Target); err != nil {
-		return nil, err
-	}
+	return core.Scoped(ctx, "network.AddRoute", func(ctx context.Context) (out *AddRouteOutput, err error) {
 
-	table, err := c.waitRouteTablePreWriteActive(ctx, op, in.RouteTableID)
-	if err != nil {
-		return nil, err
-	}
-
-	entries := routeEntriesOf(table.Routes)
-	wantCIDR := canonicalCIDR(in.DestinationCIDR)
-	wantTarget := canonicalTarget(in.Target)
-	for _, e := range entries {
-		if canonicalCIDR(e.DestinationCIDRBlock) != wantCIDR {
-			continue
+		const op = "network.AddRoute"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
 		}
-		if canonicalTarget(e.Target) == wantTarget {
-			return &AddRouteOutput{RouteTable: *table, Changed: false}, nil
+		if err := core.CheckPathID(op, "RouteTableID", in.RouteTableID); err != nil {
+			return nil, err
 		}
-		return nil, fmt.Errorf("%w: %s: route table already has a route with target %s; remove it first", core.ErrInvalidInput, op, e.Target)
-	}
-	entries = append(entries, routeEntry{DestinationCIDRBlock: wantCIDR, Target: wantTarget})
+		if err := checkRouteDestinationCIDR(op, in.DestinationCIDR); err != nil {
+			return nil, err
+		}
+		if err := checkRouteTarget(op, in.Target); err != nil {
+			return nil, err
+		}
 
-	updated, err := c.putRoutesAndConfirm(ctx, op, in.RouteTableID, entries, table, in.NoWait)
-	if updated == nil {
-		return nil, err
-	}
-	// The PUT was sent either way; Changed reflects that even when err wraps
-	// ErrFailed or ErrNotSettled, so the caller's Output still holds the
-	// last table a read returned, per the design's error table.
-	return &AddRouteOutput{RouteTable: *updated, Changed: true}, err
+		table, err := c.waitRouteTablePreWriteActive(ctx, op, in.RouteTableID)
+		if err != nil {
+			return nil, err
+		}
+
+		entries := routeEntriesOf(table.Routes)
+		wantCIDR := canonicalCIDR(in.DestinationCIDR)
+		wantTarget := canonicalTarget(in.Target)
+		for _, e := range entries {
+			if canonicalCIDR(e.DestinationCIDRBlock) != wantCIDR {
+				continue
+			}
+			if canonicalTarget(e.Target) == wantTarget {
+				return &AddRouteOutput{RouteTable: *table, Changed: false}, nil
+			}
+			return nil, fmt.Errorf("%w: %s: route table already has a route with target %s; remove it first", core.ErrInvalidInput, op, e.Target)
+		}
+		entries = append(entries, routeEntry{DestinationCIDRBlock: wantCIDR, Target: wantTarget})
+
+		updated, err := c.putRoutesAndConfirm(ctx, op, in.RouteTableID, entries, table, in.NoWait)
+		if updated == nil {
+			return nil, err
+		}
+		// The PUT was sent either way; Changed reflects that even when err wraps
+		// ErrFailed or ErrNotSettled, so the caller's Output still holds the
+		// last table a read returned, per the design's error table.
+		return &AddRouteOutput{RouteTable: *updated, Changed: true}, err
+	}, routeFinalizer[AddRouteOutput]("network.AddRoute"))
 }
 
 // RemoveRouteInput removes one route, named by its destination, from a
@@ -270,47 +271,48 @@ type RemoveRouteOutput struct {
 // as AddRoute does; see its doc comment for the wait, the confirm, and
 // rerun safety.
 func (c *Client) RemoveRoute(ctx context.Context, in *RemoveRouteInput) (out *RemoveRouteOutput, err error) {
-	ctx, _ = floatingip.OperationContext(ctx)
-	defer finishRouteOperation(ctx, "network.RemoveRoute", &out, &err)
-	const op = "network.RemoveRoute"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if err := core.CheckPathID(op, "RouteTableID", in.RouteTableID); err != nil {
-		return nil, err
-	}
-	if err := checkRouteDestinationCIDR(op, in.DestinationCIDR); err != nil {
-		return nil, err
-	}
+	return core.Scoped(ctx, "network.RemoveRoute", func(ctx context.Context) (out *RemoveRouteOutput, err error) {
 
-	table, err := c.waitRouteTablePreWriteActive(ctx, op, in.RouteTableID)
-	if err != nil {
-		return nil, err
-	}
-
-	entries := routeEntriesOf(table.Routes)
-	wantCIDR := canonicalCIDR(in.DestinationCIDR)
-	var matches []int
-	for i, e := range entries {
-		if canonicalCIDR(e.DestinationCIDRBlock) == wantCIDR {
-			matches = append(matches, i)
+		const op = "network.RemoveRoute"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
 		}
-	}
-	switch len(matches) {
-	case 0:
-		return nil, fmt.Errorf("%w: %s: route table %s has no route to %s", core.ErrNotFound, op, in.RouteTableID, in.DestinationCIDR)
-	case 1:
-		i := matches[0]
-		entries = append(entries[:i], entries[i+1:]...)
-	default:
-		return nil, fmt.Errorf("%w: %s: route table has %d routes matching DestinationCIDR; remove is refused rather than guessing which to drop", core.ErrInvalidInput, op, len(matches))
-	}
+		if err := core.CheckPathID(op, "RouteTableID", in.RouteTableID); err != nil {
+			return nil, err
+		}
+		if err := checkRouteDestinationCIDR(op, in.DestinationCIDR); err != nil {
+			return nil, err
+		}
 
-	updated, err := c.putRoutesAndConfirm(ctx, op, in.RouteTableID, entries, table, in.NoWait)
-	if updated == nil {
-		return nil, err
-	}
-	return &RemoveRouteOutput{RouteTable: *updated, Changed: true}, err
+		table, err := c.waitRouteTablePreWriteActive(ctx, op, in.RouteTableID)
+		if err != nil {
+			return nil, err
+		}
+
+		entries := routeEntriesOf(table.Routes)
+		wantCIDR := canonicalCIDR(in.DestinationCIDR)
+		var matches []int
+		for i, e := range entries {
+			if canonicalCIDR(e.DestinationCIDRBlock) == wantCIDR {
+				matches = append(matches, i)
+			}
+		}
+		switch len(matches) {
+		case 0:
+			return nil, fmt.Errorf("%w: %s: route table %s has no route to %s", core.ErrNotFound, op, in.RouteTableID, in.DestinationCIDR)
+		case 1:
+			i := matches[0]
+			entries = append(entries[:i], entries[i+1:]...)
+		default:
+			return nil, fmt.Errorf("%w: %s: route table has %d routes matching DestinationCIDR; remove is refused rather than guessing which to drop", core.ErrInvalidInput, op, len(matches))
+		}
+
+		updated, err := c.putRoutesAndConfirm(ctx, op, in.RouteTableID, entries, table, in.NoWait)
+		if updated == nil {
+			return nil, err
+		}
+		return &RemoveRouteOutput{RouteTable: *updated, Changed: true}, err
+	}, routeFinalizer[RemoveRouteOutput]("network.RemoveRoute"))
 }
 
 // putRoutesAndConfirm sends entries as routeTableID's whole route list,

@@ -86,189 +86,190 @@ type UpdateCheckOutput struct {
 // carries an HTTP request and resending it would silently rewrite the
 // check's type.
 func (c *Client) UpdateCheck(ctx context.Context, in *UpdateCheckInput) (out *UpdateCheckOutput, err error) {
-	const op = "monitor.UpdateCheck"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if err := core.CheckPathID(op, "CheckID", in.CheckID); err != nil {
-		return nil, err
-	}
-	if in.Name == nil && in.URL == nil && in.Method == nil && in.Headers == nil &&
-		in.Query == nil && in.Body == nil && in.Timeout == nil && in.TestFrequency == nil &&
-		in.Tests == nil && in.FailedLocations == nil && in.Locations == nil &&
-		in.Assertions == nil && in.Notifications == nil {
-		return nil, fmt.Errorf("%w: %s requires at least one field to change", core.ErrInvalidInput, op)
-	}
-	// A non-nil Locations means the caller wants to replace the check's
-	// locations; an empty one would clear every location the check runs
-	// from, the same as CreateCheck refuses an empty Locations outright.
-	if in.Locations != nil && len(*in.Locations) == 0 {
-		return nil, fmt.Errorf("%w: %s Locations, if set, requires at least one entry", core.ErrInvalidInput, op)
-	}
-
-	var inputRequest CheckRequest
-	if in.URL != nil {
-		inputRequest.URL = *in.URL
-	}
-	if in.Headers != nil {
-		inputRequest.Headers = *in.Headers
-	}
-	if in.Query != nil {
-		inputRequest.Query = *in.Query
-	}
-	if in.Body != nil {
-		inputRequest.Body = *in.Body
-	}
-	ctx, privacy := monitorPrivateContext(ctx)
-	privacy.addCheckRequest(inputRequest)
-	defer func() { err = redactChannelSecrets(err, privacy.values) }()
-
-	release, err := c.acquireCheck(ctx, in.CheckID)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-
-	current, err := c.readCheck(ctx, op, in.CheckID)
-	if err != nil {
-		return nil, err
-	}
-	privacy.addCheckRequest(current.Config.Request)
-	if err := privacy.check(op, http.StatusOK, *current); err != nil {
-		return nil, err
-	}
-	// A 200 that decodes to no usable check (an empty body, "null", or a
-	// wrapped shape the SDK's Check does not match) leaves current
-	// zero-valued. Merging into that would send the full-replace PUT with
-	// every field cleared, wiping the check instead of updating it.
-	if current.ID != in.CheckID {
-		return nil, &core.APIError{
-			Operation:  op,
-			StatusCode: 200,
-			Message:    "pre-update read returned no usable check; refusing to overwrite it",
+	return core.Scoped(ctx, "monitor.UpdateCheck", func(ctx context.Context) (out *UpdateCheckOutput, err error) {
+		const op = "monitor.UpdateCheck"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
 		}
-	}
-	// checkWriteBody only carries an HTTP request, so a check whose current
-	// Type or Subtype is not API/HTTP cannot be resent through it without
-	// silently rewriting the check to a type it never was.
-	if current.Type != checkType || current.Subtype != checkSubtype {
-		return nil, fmt.Errorf("%w: %s cannot update a check with type %q and subtype %q; only %s/%s checks are supported",
-			core.ErrInvalidInput, op, current.Type, current.Subtype, checkType, checkSubtype)
-	}
+		if err := core.CheckPathID(op, "CheckID", in.CheckID); err != nil {
+			return nil, err
+		}
+		if in.Name == nil && in.URL == nil && in.Method == nil && in.Headers == nil &&
+			in.Query == nil && in.Body == nil && in.Timeout == nil && in.TestFrequency == nil &&
+			in.Tests == nil && in.FailedLocations == nil && in.Locations == nil &&
+			in.Assertions == nil && in.Notifications == nil {
+			return nil, fmt.Errorf("%w: %s requires at least one field to change", core.ErrInvalidInput, op)
+		}
+		// A non-nil Locations means the caller wants to replace the check's
+		// locations; an empty one would clear every location the check runs
+		// from, the same as CreateCheck refuses an empty Locations outright.
+		if in.Locations != nil && len(*in.Locations) == 0 {
+			return nil, fmt.Errorf("%w: %s Locations, if set, requires at least one entry", core.ErrInvalidInput, op)
+		}
 
-	name := current.Name
-	if in.Name != nil {
-		name = *in.Name
-	}
-	requestURL := current.Config.Request.URL
-	if in.URL != nil {
-		requestURL = *in.URL
-	}
-	method := current.Config.Request.Method
-	if in.Method != nil {
-		method = *in.Method
-	}
-	headers := current.Config.Request.Headers
-	if in.Headers != nil {
-		headers = *in.Headers
-	}
-	if headers == nil {
-		headers = map[string]string{}
-	}
-	query := current.Config.Request.Query
-	if in.Query != nil {
-		query = *in.Query
-	}
-	if query == nil {
-		query = map[string]string{}
-	}
-	requestBody := current.Config.Request.Body
-	if in.Body != nil {
-		requestBody = *in.Body
-	}
-	timeout := current.Config.Request.Timeout
-	if in.Timeout != nil {
-		timeout = *in.Timeout
-	}
-	testFrequency := current.Options.TestFrequency
-	if in.TestFrequency != nil {
-		testFrequency = *in.TestFrequency
-	}
-	tests := current.Options.Tests
-	if in.Tests != nil {
-		tests = *in.Tests
-	}
-	failedLocations := current.Options.FailedLocations
-	if in.FailedLocations != nil {
-		failedLocations = *in.FailedLocations
-	}
-	locations := current.Locations
-	if in.Locations != nil {
-		locations = *in.Locations
-	}
-	if locations == nil {
-		locations = []string{}
-	}
-	assertions := current.Config.Assertions
-	if in.Assertions != nil {
-		assertions = *in.Assertions
-	}
-	if assertions == nil {
-		assertions = []Assertion{}
-	}
-	notifications := current.Notifications
-	if in.Notifications != nil {
-		notifications = *in.Notifications
-	}
+		var inputRequest CheckRequest
+		if in.URL != nil {
+			inputRequest.URL = *in.URL
+		}
+		if in.Headers != nil {
+			inputRequest.Headers = *in.Headers
+		}
+		if in.Query != nil {
+			inputRequest.Query = *in.Query
+		}
+		if in.Body != nil {
+			inputRequest.Body = *in.Body
+		}
+		ctx, privacy := monitorPrivateContext(ctx)
+		privacy.addCheckRequest(inputRequest)
 
-	body := checkWriteBody{
-		Type:    checkType,
-		Subtype: checkSubtype,
-		Name:    name,
-		Config: CheckConfig{
-			Request: CheckRequest{
-				URL:         requestURL,
-				Method:      method,
-				Headers:     headers,
-				Query:       query,
-				Body:        requestBody,
-				Timeout:     timeout,
-				VerifiedSSL: true,
-			},
-			Assertions: assertions,
-		},
-		Options: CheckOptions{
-			TestFrequency:   testFrequency,
-			Tests:           tests,
-			FailedLocations: failedLocations,
-		},
-		Locations:     locations,
-		Notifications: normalizeNotifications(notifications),
-	}
-
-	var check Check
-	req := transport.Request{
-		Operation: op,
-		Method:    http.MethodPut,
-		URL:       c.route([]string{"uptimes", in.CheckID}),
-		Body:      body,
-		OK:        []int{200},
-	}
-	if err := c.c.DoJSON(ctx, req, &check); err != nil {
-		return nil, err
-	}
-	if check.ID == "" {
-		reread, err := c.readCheck(ctx, op, in.CheckID)
+		release, err := c.acquireCheck(ctx, in.CheckID)
 		if err != nil {
 			return nil, err
 		}
-		check = *reread
-	}
-	if err := privacy.check(op, http.StatusOK, check); err != nil {
-		return nil, err
-	}
-	if check.ID != in.CheckID {
-		return nil, &core.APIError{Operation: op, StatusCode: http.StatusOK, Code: "InvalidResponse", Message: "check confirmation did not match the requested identity"}
-	}
-	return &UpdateCheckOutput{Check: check}, nil
+		defer release()
+
+		current, err := c.readCheck(ctx, op, in.CheckID)
+		if err != nil {
+			return nil, err
+		}
+		privacy.addCheckRequest(current.Config.Request)
+		if err := privacy.check(op, http.StatusOK, *current); err != nil {
+			return nil, err
+		}
+		// A 200 that decodes to no usable check (an empty body, "null", or a
+		// wrapped shape the SDK's Check does not match) leaves current
+		// zero-valued. Merging into that would send the full-replace PUT with
+		// every field cleared, wiping the check instead of updating it.
+		if current.ID != in.CheckID {
+			return nil, &core.APIError{
+				Operation:  op,
+				StatusCode: 200,
+				Message:    "pre-update read returned no usable check; refusing to overwrite it",
+			}
+		}
+		// checkWriteBody only carries an HTTP request, so a check whose current
+		// Type or Subtype is not API/HTTP cannot be resent through it without
+		// silently rewriting the check to a type it never was.
+		if current.Type != checkType || current.Subtype != checkSubtype {
+			return nil, fmt.Errorf("%w: %s cannot update a check with type %q and subtype %q; only %s/%s checks are supported",
+				core.ErrInvalidInput, op, current.Type, current.Subtype, checkType, checkSubtype)
+		}
+
+		name := current.Name
+		if in.Name != nil {
+			name = *in.Name
+		}
+		requestURL := current.Config.Request.URL
+		if in.URL != nil {
+			requestURL = *in.URL
+		}
+		method := current.Config.Request.Method
+		if in.Method != nil {
+			method = *in.Method
+		}
+		headers := current.Config.Request.Headers
+		if in.Headers != nil {
+			headers = *in.Headers
+		}
+		if headers == nil {
+			headers = map[string]string{}
+		}
+		query := current.Config.Request.Query
+		if in.Query != nil {
+			query = *in.Query
+		}
+		if query == nil {
+			query = map[string]string{}
+		}
+		requestBody := current.Config.Request.Body
+		if in.Body != nil {
+			requestBody = *in.Body
+		}
+		timeout := current.Config.Request.Timeout
+		if in.Timeout != nil {
+			timeout = *in.Timeout
+		}
+		testFrequency := current.Options.TestFrequency
+		if in.TestFrequency != nil {
+			testFrequency = *in.TestFrequency
+		}
+		tests := current.Options.Tests
+		if in.Tests != nil {
+			tests = *in.Tests
+		}
+		failedLocations := current.Options.FailedLocations
+		if in.FailedLocations != nil {
+			failedLocations = *in.FailedLocations
+		}
+		locations := current.Locations
+		if in.Locations != nil {
+			locations = *in.Locations
+		}
+		if locations == nil {
+			locations = []string{}
+		}
+		assertions := current.Config.Assertions
+		if in.Assertions != nil {
+			assertions = *in.Assertions
+		}
+		if assertions == nil {
+			assertions = []Assertion{}
+		}
+		notifications := current.Notifications
+		if in.Notifications != nil {
+			notifications = *in.Notifications
+		}
+
+		body := checkWriteBody{
+			Type:    checkType,
+			Subtype: checkSubtype,
+			Name:    name,
+			Config: CheckConfig{
+				Request: CheckRequest{
+					URL:         requestURL,
+					Method:      method,
+					Headers:     headers,
+					Query:       query,
+					Body:        requestBody,
+					Timeout:     timeout,
+					VerifiedSSL: true,
+				},
+				Assertions: assertions,
+			},
+			Options: CheckOptions{
+				TestFrequency:   testFrequency,
+				Tests:           tests,
+				FailedLocations: failedLocations,
+			},
+			Locations:     locations,
+			Notifications: normalizeNotifications(notifications),
+		}
+
+		var check Check
+		req := transport.Request{
+			Operation: op,
+			Method:    http.MethodPut,
+			URL:       c.route([]string{"uptimes", in.CheckID}),
+			Body:      body,
+			OK:        []int{200},
+		}
+		if err := c.c.DoJSON(ctx, req, &check); err != nil {
+			return nil, err
+		}
+		if check.ID == "" {
+			reread, err := c.readCheck(ctx, op, in.CheckID)
+			if err != nil {
+				return nil, err
+			}
+			check = *reread
+		}
+		if err := privacy.check(op, http.StatusOK, check); err != nil {
+			return nil, err
+		}
+		if check.ID != in.CheckID {
+			return nil, &core.APIError{Operation: op, StatusCode: http.StatusOK, Code: "InvalidResponse", Message: "check confirmation did not match the requested identity"}
+		}
+		return &UpdateCheckOutput{Check: check}, nil
+	})
 }

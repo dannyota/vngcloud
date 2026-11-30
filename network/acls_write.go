@@ -164,40 +164,43 @@ type GetNetworkACLOutput struct {
 // GetNetworkACL requires matching identity and explicit guard state.
 // A server failure becomes NotFound only after a complete inventory.
 func (c *Client) GetNetworkACL(ctx context.Context, in *GetNetworkACLInput) (*GetNetworkACLOutput, error) {
-	const op = "network.GetNetworkACL"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if err := core.CheckPathID(op, "NetworkACLID", in.NetworkACLID); err != nil {
-		return nil, err
-	}
-	projectID, err := c.c.RequireProjectID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var resp struct {
-		Data ACL `json:"data"`
-	}
-	getErr := c.readNetworkEvidence(ctx, transport.Request{
-		Operation: op,
-		Method:    http.MethodGet,
-		URL:       c.networkURL([]string{projectID, "network-acl", in.NetworkACLID}, nil),
-		OK:        []int{200},
-	}, &resp, "uuid", "status", "defaultAcl", "interfaceNetworkUuid", "subnetAssociationList", "aclPolicyRules")
-	if getErr == nil {
-		if resp.Data.UUID != in.NetworkACLID || resp.Data.Status == "" || resp.Data.VPCID == "" || !validNetworkIdentities(op, resp.Data.SubnetIDs, func(id string) string { return id }) {
-			return nil, invalidInventory(op)
+	return core.Scoped(ctx, "network.GetNetworkACL", func(ctx context.Context) (*GetNetworkACLOutput, error) {
+		const op = "network.GetNetworkACL"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
 		}
-		return &GetNetworkACLOutput{ACL: resp.Data}, nil
-	}
-	if !isACLServerError(getErr) {
-		return nil, getErr
-	}
-	found, listErr := c.aclFoundAfterServerError(ctx, in.NetworkACLID)
-	if listErr != nil || found {
-		return nil, getErr
-	}
-	return nil, fmt.Errorf("%w: %s: network ACL %s", core.ErrNotFound, op, in.NetworkACLID)
+		if err := core.CheckPathID(op, "NetworkACLID", in.NetworkACLID); err != nil {
+			return nil, err
+		}
+		projectID, err := c.c.RequireProjectID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		var resp struct {
+			Data ACL `json:"data"`
+		}
+		getErr := c.readNetworkEvidence(ctx, transport.Request{
+			Operation: op,
+			Method:    http.MethodGet,
+			URL:       c.networkURL([]string{projectID, "network-acl", in.NetworkACLID}, nil),
+			OK:        []int{200},
+		}, &resp, "uuid", "status", "defaultAcl", "interfaceNetworkUuid", "subnetAssociationList", "aclPolicyRules")
+		if getErr == nil {
+			if resp.Data.UUID != in.NetworkACLID || resp.Data.Status == "" || resp.Data.VPCID == "" || !validNetworkIdentities(op, resp.Data.SubnetIDs, func(id string) string { return id }) {
+				return nil, invalidInventory(op)
+			}
+			return &GetNetworkACLOutput{ACL: resp.Data}, nil
+		}
+		if !isACLServerError(getErr) {
+			return nil, getErr
+		}
+		found, listErr := c.aclFoundAfterServerError(ctx, in.NetworkACLID)
+		if listErr != nil || found {
+			return nil, getErr
+		}
+		return nil, fmt.Errorf("%w: %s: network ACL %s", core.ErrNotFound, op, in.NetworkACLID)
+
+	})
 }
 
 // createACLBody is CreateNetworkACL's request body, confirmed live. The API
@@ -320,50 +323,52 @@ type DeleteNetworkACLOutput struct{}
 // returns the original 500 unchanged, and waiting out the busy window
 // before calling DeleteNetworkACL again succeeds.
 func (c *Client) DeleteNetworkACL(ctx context.Context, in *DeleteNetworkACLInput) (*DeleteNetworkACLOutput, error) {
-	const op = "network.DeleteNetworkACL"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if err := core.CheckPathID(op, "NetworkACLID", in.NetworkACLID); err != nil {
-		return nil, err
-	}
+	return core.Scoped(ctx, "network.DeleteNetworkACL", func(ctx context.Context) (*DeleteNetworkACLOutput, error) {
+		const op = "network.DeleteNetworkACL"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
+		}
+		if err := core.CheckPathID(op, "NetworkACLID", in.NetworkACLID); err != nil {
+			return nil, err
+		}
 
-	acl, err := c.GetNetworkACL(ctx, &GetNetworkACLInput{NetworkACLID: in.NetworkACLID})
-	if err != nil {
-		return nil, err
-	}
-	if acl.ACL.DefaultACL {
-		return nil, fmt.Errorf("%w: %s: network ACL %s is a default ACL", ErrDefaultResource, op, in.NetworkACLID)
-	}
-	if len(acl.ACL.SubnetIDs) > 0 {
-		return nil, fmt.Errorf("%w: %s: network ACL %s has %d associated subnet(s); disassociate them first",
-			ErrInUse, op, in.NetworkACLID, len(acl.ACL.SubnetIDs))
-	}
+		acl, err := c.GetNetworkACL(ctx, &GetNetworkACLInput{NetworkACLID: in.NetworkACLID})
+		if err != nil {
+			return nil, err
+		}
+		if acl.ACL.DefaultACL {
+			return nil, fmt.Errorf("%w: %s: network ACL %s is a default ACL", ErrDefaultResource, op, in.NetworkACLID)
+		}
+		if len(acl.ACL.SubnetIDs) > 0 {
+			return nil, fmt.Errorf("%w: %s: network ACL %s has %d associated subnet(s); disassociate them first",
+				ErrInUse, op, in.NetworkACLID, len(acl.ACL.SubnetIDs))
+		}
 
-	projectID, err := c.c.RequireProjectID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	delErr := c.c.DoJSON(ctx, transport.Request{
-		Operation: op,
-		Method:    http.MethodDelete,
-		URL:       c.networkURL([]string{projectID, "network-acl", in.NetworkACLID}, nil),
-		OK:        []int{204},
-		Once:      true,
-	}, nil)
-	if delErr == nil {
+		projectID, err := c.c.RequireProjectID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		delErr := c.c.DoJSON(ctx, transport.Request{
+			Operation: op,
+			Method:    http.MethodDelete,
+			URL:       c.networkURL([]string{projectID, "network-acl", in.NetworkACLID}, nil),
+			OK:        []int{204},
+			Once:      true,
+		}, nil)
+		if delErr == nil {
+			return &DeleteNetworkACLOutput{}, nil
+		}
+		if isACLBusyErr(delErr) {
+			return nil, wrapACLBusyErr(delErr)
+		}
+		if !isACLServerError(delErr) {
+			return nil, delErr
+		}
+		if err := c.waitACLAbsentAfterDelete(ctx, in.NetworkACLID); err != nil {
+			return nil, delErr
+		}
 		return &DeleteNetworkACLOutput{}, nil
-	}
-	if isACLBusyErr(delErr) {
-		return nil, wrapACLBusyErr(delErr)
-	}
-	if !isACLServerError(delErr) {
-		return nil, delErr
-	}
-	if err := c.waitACLAbsentAfterDelete(ctx, in.NetworkACLID); err != nil {
-		return nil, delErr
-	}
-	return &DeleteNetworkACLOutput{}, nil
+	})
 }
 
 // waitACLPreWriteActive is AddNetworkACLRule, RemoveNetworkACLRule,

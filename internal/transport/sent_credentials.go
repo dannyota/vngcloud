@@ -6,26 +6,44 @@ import (
 	"slices"
 )
 
-type credentialObserverKey struct{}
+type credentialScreenKey struct{}
 
-// WithCredentialObserver observes each attempted credential before sending it.
-// The observer returns all credentials retained by the operation, or an error
-// to prevent the send. Guarded requests suppress captures and decode details,
-// and use the retained credentials to redact errors and debug output.
-// An empty credential requests a snapshot without recording a send.
-// Contexts without an observer keep the normal transport behavior.
-func WithCredentialObserver(ctx context.Context, observe func(string) ([]string, error)) context.Context {
-	return context.WithValue(ctx, credentialObserverKey{}, observe)
+// WithCredentialScreen validates the credential snapshot at dispatch.
+func WithCredentialScreen(ctx context.Context, screen func([]string) error) context.Context {
+	ctx, _ = WithCredentialScope(ctx)
+	previous, _ := ctx.Value(credentialScreenKey{}).(func([]string) error)
+	if previous != nil {
+		current := screen
+		screen = func(values []string) error {
+			if err := previous(slices.Clone(values)); err != nil {
+				return err
+			}
+			if current != nil {
+				return current(slices.Clone(values))
+			}
+			return nil
+		}
+	}
+	return context.WithValue(ctx, credentialScreenKey{}, screen)
 }
 
 func (r *Request) observeCredential(ctx context.Context, credential string) error {
-	observe, ok := ctx.Value(credentialObserverKey{}).(func(string) ([]string, error))
-	if !ok || observe == nil {
-		return nil
+	var values []string
+	scope, scoped := ctx.Value(credentialScopeKey{}).(*CredentialScope)
+	if scoped {
+		var err error
+		values, err = scope.Observe(credential)
+		if err != nil {
+			return &APIError{Operation: r.Operation, Code: "InvalidResponse", Message: "credential observation failed; response withheld", Err: err}
+		}
+		redactions, redactionErr := scope.redactionSnapshot()
+		if redactionErr != nil {
+			return &APIError{Operation: r.Operation, Code: "InvalidResponse", Message: "redaction safety limit exceeded; response withheld", Err: redactionErr}
+		}
+		values = append(values, redactions...)
 	}
-	values, err := observe(credential)
-	if err != nil {
-		return &APIError{Operation: r.Operation, Code: "InvalidResponse", Message: "credential observation failed; response withheld", Err: err}
+	if !scoped {
+		return nil
 	}
 	// Later credentials can match earlier response fields. Suppress captures
 	// throughout the guarded operation, including its nested pricing calls.
@@ -37,6 +55,42 @@ func (r *Request) observeCredential(ctx context.Context, credential string) erro
 		}
 	}
 	return nil
+}
+
+func (r *Request) authorizeCredential(ctx context.Context) (func(), error) {
+	scope, ok := ctx.Value(credentialScopeKey{}).(*CredentialScope)
+	if !ok {
+		return func() {}, nil
+	}
+	scope.mu.Lock()
+	if scope.exhausted {
+		scope.mu.Unlock()
+		return nil, &APIError{Operation: r.Operation, Code: "InvalidResponse", Message: "credential observation failed; response withheld", Err: ErrCredentialLimit}
+	}
+	if scope.redactionFailed {
+		scope.mu.Unlock()
+		return nil, &APIError{Operation: r.Operation, Code: "InvalidResponse", Message: "redaction safety limit exceeded; response withheld", Err: ErrRedactionLimit}
+	}
+	if screen, ok := ctx.Value(credentialScreenKey{}).(func([]string) error); ok && screen != nil {
+		if err := screen(append([]string(nil), scope.values...)); err != nil {
+			scope.mu.Unlock()
+			return nil, &APIError{Operation: r.Operation, Code: "InvalidResponse", Message: "credential observation failed; response withheld", Err: err}
+		}
+	}
+	for _, value := range scope.values {
+		if !slices.Contains(r.Redact, value) {
+			r.Redact = append(r.Redact, value)
+		}
+	}
+	for _, value := range scope.redactions {
+		if !slices.Contains(r.Redact, value) {
+			r.Redact = append(r.Redact, value)
+		}
+	}
+	if !r.SideEffectFree && r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
+		scope.mutationSent = true
+	}
+	return scope.mu.Unlock, nil
 }
 
 func (r *Request) resetSentCredentials() {
@@ -73,8 +127,14 @@ func (c *Client) DoRaw(ctx context.Context, req Request) (int, string, []byte, e
 	}
 	req.resetSentCredentials()
 	if err := req.observeCredential(ctx, ""); err != nil {
+		if req.NotSent != nil {
+			*req.NotSent = true
+		}
 		return 0, "", nil, err
 	}
 	status, contentType, body, err := c.doAuthenticated(ctx, req, c.rawClient())
+	if observeErr := req.observeCredential(ctx, ""); observeErr != nil {
+		return status, "", nil, observeErr
+	}
 	return status, contentType, body, err
 }

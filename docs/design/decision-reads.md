@@ -235,6 +235,13 @@ this boundary, reusing the existing non-rewindable `Once` request construction
 for guarded attempts without removing their allowed SDK read retries. Keep
 any unsent connection recovery subject to the same dispatch invariant.
 
+One finalize rule decides every scoped outcome from a single snapshot: on
+exhaustion it clears response-derived output, returns `NotSettled` when
+transport recorded a possible mutation handoff and `InvalidResponse`
+otherwise, and keeps the sentinel. Public methods apply it once at their
+boundary; nested helpers inherit the scope. Retained-scope quota mutations
+apply the same rule under their attempt lock, taken before the scope lock.
+
 On exhaustion return an internal `ErrCredentialLimit` sentinel via `errors.Is`
 with `InvalidResponse`, a fixed safe message and `Retryable: false`. Admit the
 candidate before recording it as sent, logging the attempt or calling the

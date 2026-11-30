@@ -103,8 +103,7 @@ const (
 // ERROR; any other status, including a 404 (a server just created may not
 // be readable at once), keeps it polling.
 func (c *Client) waitServerActive(ctx context.Context, op, serverID string) (result *Server, resultErr error) {
-	ctx, scope := serverOperationContext(ctx)
-	defer finishServerOperation(scope, op, &result, &resultErr)
+	ctx, _ = serverOperationContext(ctx)
 	var server *Server
 	err := poll(ctx, c.now, c.sleep, serverCreateBound,
 		func(ctx context.Context) (bool, error) {
@@ -143,8 +142,7 @@ func (c *Client) waitServerActive(ctx context.Context, op, serverID string) (res
 // reads serverID with GetServer until its Status reaches target or ERROR;
 // any other status keeps it polling.
 func (c *Client) waitServerStatus(ctx context.Context, op, serverID, target string) (result *Server, resultErr error) {
-	ctx, scope := serverOperationContext(ctx)
-	defer finishServerOperation(scope, op, &result, &resultErr)
+	ctx, _ = serverOperationContext(ctx)
 	var server *Server
 	err := poll(ctx, c.now, c.sleep, serverStartStopBound,
 		func(ctx context.Context) (bool, error) {
@@ -179,8 +177,7 @@ func (c *Client) waitServerStatus(ctx context.Context, op, serverID, target stri
 // pre-reboot ACTIVE state before REBOOTING even appears is not mistaken for
 // settled. ERROR fails the wait at once, at any time.
 func (c *Client) waitServerRebooted(ctx context.Context, op, serverID string, sentAt time.Time) (result *Server, resultErr error) {
-	ctx, scope := serverOperationContext(ctx)
-	defer finishServerOperation(scope, op, &result, &resultErr)
+	ctx, _ = serverOperationContext(ctx)
 	var server *Server
 	err := poll(ctx, c.now, c.sleep, serverRebootBound,
 		func(ctx context.Context) (bool, error) {

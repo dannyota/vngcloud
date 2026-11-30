@@ -9,19 +9,21 @@ import (
 
 // ListSubnets reads subnets.
 func (c *Client) ListSubnets(ctx context.Context, _ *ListSubnetsInput) (*ListSubnetsOutput, error) {
-	vpcs, err := c.ListVPCs(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	items := make([]Subnet, 0)
-	for _, vpc := range vpcs.Items {
-		subnets, err := c.ListSubnetsByVPC(ctx, &ListSubnetsByVPCInput{VPCID: vpc.UUID})
+	return core.Scoped(ctx, "network.ListSubnets", func(ctx context.Context) (*ListSubnetsOutput, error) {
+		vpcs, err := c.ListVPCs(ctx, nil)
 		if err != nil {
 			return nil, err
 		}
-		items = append(items, subnets.Items...)
-	}
-	return &ListSubnetsOutput{Items: items}, nil
+		items := make([]Subnet, 0)
+		for _, vpc := range vpcs.Items {
+			subnets, err := c.ListSubnetsByVPC(ctx, &ListSubnetsByVPCInput{VPCID: vpc.UUID})
+			if err != nil {
+				return nil, err
+			}
+			items = append(items, subnets.Items...)
+		}
+		return &ListSubnetsOutput{Items: items}, nil
+	})
 }
 
 // ListSubnetsByVPC reads subnets by vpc.

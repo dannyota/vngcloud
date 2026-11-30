@@ -548,7 +548,7 @@ func (c *Client) sendLogProjectQuote(ctx context.Context, op string, body logPro
 		URL:        c.logBillingRoute([]string{"log", "prices", "created-price"}),
 		Body:       body,
 		OK:         []int{200},
-		Idempotent: true,
+		Idempotent: true, SideEffectFree: true,
 		StrictJSON: true,
 	}
 	status, err := c.c.DoJSONStatus(ctx, req, &resp)

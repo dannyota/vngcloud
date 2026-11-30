@@ -47,7 +47,7 @@ func (c *Client) EnsureSyntheticQuota(ctx context.Context, in *EnsureSyntheticQu
 	if result.action == "" {
 		result.action = "none"
 	}
-	return &EnsureSyntheticQuotaOutput{QuotaMutationOutcome: result.outcome, Action: result.action, Quota: result.quota, PreviousEndTime: result.previous, Renewed: result.confirmed && result.action == "renew", Recovered: result.confirmed && result.action == "recover", OrderID: result.orderID, PaymentPending: result.paymentPending}, err
+	return quotaPublicOutput(&EnsureSyntheticQuotaOutput{QuotaMutationOutcome: result.outcome, Action: result.action, Quota: result.quota, PreviousEndTime: result.previous, Renewed: result.confirmed && result.action == "renew", Recovered: result.confirmed && result.action == "recover", OrderID: result.orderID, PaymentPending: result.paymentPending}, err)
 }
 
 func validateSyntheticEnsure(in syntheticMutationInput) error {

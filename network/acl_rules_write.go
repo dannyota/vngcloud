@@ -327,58 +327,60 @@ type AddNetworkACLRuleOutput struct {
 // it is not resent on a rerun; AddNetworkACLRule simply reads the ACL again
 // from the start.
 func (c *Client) AddNetworkACLRule(ctx context.Context, in *AddNetworkACLRuleInput) (*AddNetworkACLRuleOutput, error) {
-	const op = "network.AddNetworkACLRule"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if err := core.CheckPathID(op, "NetworkACLID", in.NetworkACLID); err != nil {
-		return nil, err
-	}
-	if err := checkACLRulePriority(op, in.Priority); err != nil {
-		return nil, err
-	}
-	if err := checkACLRuleCIDR(op, in.CIDR); err != nil {
-		return nil, err
-	}
-	protocol, err := checkACLRuleProtocol(op, in.Protocol)
-	if err != nil {
-		return nil, err
-	}
-	port, err := checkACLRulePorts(op, protocol, in.PortRangeMin, in.PortRangeMax)
-	if err != nil {
-		return nil, err
-	}
-
-	acl, err := c.waitACLPreWriteActive(ctx, op, in.NetworkACLID)
-	if err != nil {
-		return nil, err
-	}
-
-	wantCIDR := canonicalCIDR(in.CIDR)
-	entries := aclRuleEntriesOf(in.NetworkACLID, acl.Rules)
-	for _, e := range entries {
-		if !strings.EqualFold(e.Type, in.Direction) || e.SeqNumber != in.Priority {
-			continue
+	return core.Scoped(ctx, "network.AddNetworkACLRule", func(ctx context.Context) (*AddNetworkACLRuleOutput, error) {
+		const op = "network.AddNetworkACLRule"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
 		}
-		if e.Protocol == protocol && e.Port == port && canonicalCIDR(e.Source) == wantCIDR && strings.EqualFold(e.Action, in.Action) {
-			return &AddNetworkACLRuleOutput{ACL: *acl, Changed: false}, nil
+		if err := core.CheckPathID(op, "NetworkACLID", in.NetworkACLID); err != nil {
+			return nil, err
 		}
-		return nil, core.InvalidInput(op, "Priority and Direction", "a pair without a conflicting rule; remove the existing rule first")
-	}
-	entries = append(entries, aclRuleEntry{
-		Type: in.Direction, SeqNumber: in.Priority, Protocol: protocol,
-		Port: port, Source: wantCIDR, Action: in.Action,
-		System: false, InterfaceACLPolicyUUID: in.NetworkACLID,
+		if err := checkACLRulePriority(op, in.Priority); err != nil {
+			return nil, err
+		}
+		if err := checkACLRuleCIDR(op, in.CIDR); err != nil {
+			return nil, err
+		}
+		protocol, err := checkACLRuleProtocol(op, in.Protocol)
+		if err != nil {
+			return nil, err
+		}
+		port, err := checkACLRulePorts(op, protocol, in.PortRangeMin, in.PortRangeMax)
+		if err != nil {
+			return nil, err
+		}
+
+		acl, err := c.waitACLPreWriteActive(ctx, op, in.NetworkACLID)
+		if err != nil {
+			return nil, err
+		}
+
+		wantCIDR := canonicalCIDR(in.CIDR)
+		entries := aclRuleEntriesOf(in.NetworkACLID, acl.Rules)
+		for _, e := range entries {
+			if !strings.EqualFold(e.Type, in.Direction) || e.SeqNumber != in.Priority {
+				continue
+			}
+			if e.Protocol == protocol && e.Port == port && canonicalCIDR(e.Source) == wantCIDR && strings.EqualFold(e.Action, in.Action) {
+				return &AddNetworkACLRuleOutput{ACL: *acl, Changed: false}, nil
+			}
+			return nil, core.InvalidInput(op, "Priority and Direction", "a pair without a conflicting rule; remove the existing rule first")
+		}
+		entries = append(entries, aclRuleEntry{
+			Type: in.Direction, SeqNumber: in.Priority, Protocol: protocol,
+			Port: port, Source: wantCIDR, Action: in.Action,
+			System: false, InterfaceACLPolicyUUID: in.NetworkACLID,
+		})
+
+		updated, err := c.putACLRulesAndConfirm(ctx, op, in.NetworkACLID, entries, acl, in.NoWait)
+		if updated == nil {
+			return nil, err
+		}
+		// The PUT was sent either way; Changed reflects that even when err wraps
+		// ErrFailed or ErrNotSettled, so the caller's Output still holds the
+		// last ACL a read returned, per the design's error table.
+		return &AddNetworkACLRuleOutput{ACL: *updated, Changed: true}, err
 	})
-
-	updated, err := c.putACLRulesAndConfirm(ctx, op, in.NetworkACLID, entries, acl, in.NoWait)
-	if updated == nil {
-		return nil, err
-	}
-	// The PUT was sent either way; Changed reflects that even when err wraps
-	// ErrFailed or ErrNotSettled, so the caller's Output still holds the
-	// last ACL a read returned, per the design's error table.
-	return &AddNetworkACLRuleOutput{ACL: *updated, Changed: true}, err
 }
 
 // RemoveNetworkACLRuleInput removes one rule, named by its Direction
@@ -428,44 +430,46 @@ type RemoveNetworkACLRuleOutput struct {
 // waits and confirms exactly as AddNetworkACLRule does; see its doc
 // comment for the wait, the confirm, and rerun safety.
 func (c *Client) RemoveNetworkACLRule(ctx context.Context, in *RemoveNetworkACLRuleInput) (*RemoveNetworkACLRuleOutput, error) {
-	const op = "network.RemoveNetworkACLRule"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if err := core.CheckPathID(op, "NetworkACLID", in.NetworkACLID); err != nil {
-		return nil, err
-	}
-	if in.Priority < 0 {
-		return nil, core.InvalidInput(op, "Priority", "a non-negative number")
-	}
-
-	acl, err := c.waitACLPreWriteActive(ctx, op, in.NetworkACLID)
-	if err != nil {
-		return nil, err
-	}
-
-	idx := -1
-	for i, r := range acl.Rules {
-		if strings.EqualFold(r.Direction, in.Direction) && r.Priority == in.Priority {
-			idx = i
-			break
+	return core.Scoped(ctx, "network.RemoveNetworkACLRule", func(ctx context.Context) (*RemoveNetworkACLRuleOutput, error) {
+		const op = "network.RemoveNetworkACLRule"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
 		}
-	}
-	if idx == -1 {
-		return nil, fmt.Errorf("%w: %s: network ACL %s has no %s rule at priority %d", core.ErrNotFound, op, in.NetworkACLID, in.Direction, in.Priority)
-	}
-	if isDefaultACLRule(acl.Rules[idx]) {
-		return nil, fmt.Errorf("%w: %s: network ACL %s's %s rule at priority %d is a default rule and cannot be removed",
-			ErrDefaultResource, op, in.NetworkACLID, in.Direction, in.Priority)
-	}
-	entries := aclRuleEntriesOf(in.NetworkACLID, acl.Rules)
-	entries = append(entries[:idx], entries[idx+1:]...)
+		if err := core.CheckPathID(op, "NetworkACLID", in.NetworkACLID); err != nil {
+			return nil, err
+		}
+		if in.Priority < 0 {
+			return nil, core.InvalidInput(op, "Priority", "a non-negative number")
+		}
 
-	updated, err := c.putACLRulesAndConfirm(ctx, op, in.NetworkACLID, entries, acl, in.NoWait)
-	if updated == nil {
-		return nil, err
-	}
-	return &RemoveNetworkACLRuleOutput{ACL: *updated, Changed: true}, err
+		acl, err := c.waitACLPreWriteActive(ctx, op, in.NetworkACLID)
+		if err != nil {
+			return nil, err
+		}
+
+		idx := -1
+		for i, r := range acl.Rules {
+			if strings.EqualFold(r.Direction, in.Direction) && r.Priority == in.Priority {
+				idx = i
+				break
+			}
+		}
+		if idx == -1 {
+			return nil, fmt.Errorf("%w: %s: network ACL %s has no %s rule at priority %d", core.ErrNotFound, op, in.NetworkACLID, in.Direction, in.Priority)
+		}
+		if isDefaultACLRule(acl.Rules[idx]) {
+			return nil, fmt.Errorf("%w: %s: network ACL %s's %s rule at priority %d is a default rule and cannot be removed",
+				ErrDefaultResource, op, in.NetworkACLID, in.Direction, in.Priority)
+		}
+		entries := aclRuleEntriesOf(in.NetworkACLID, acl.Rules)
+		entries = append(entries[:idx], entries[idx+1:]...)
+
+		updated, err := c.putACLRulesAndConfirm(ctx, op, in.NetworkACLID, entries, acl, in.NoWait)
+		if updated == nil {
+			return nil, err
+		}
+		return &RemoveNetworkACLRuleOutput{ACL: *updated, Changed: true}, err
+	})
 }
 
 // putACLRulesAndConfirm sends entries as networkACLID's whole rule list,

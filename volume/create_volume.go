@@ -115,15 +115,17 @@ func buildCreateVolumeBody(op string, in *CreateVolumeInput) (createVolumeBody, 
 // CreateVolumeInput). It ignores Input.MaxPrice and Input.NoWait, which
 // govern only an actual create.
 func (c *Client) QuoteCreateVolume(ctx context.Context, in *CreateVolumeInput) (*pricing.GetQuoteOutput, error) {
-	const op = "volume.QuoteCreateVolume"
-	info, err := buildVolumeQuoteInfo(op, in)
-	if err != nil {
-		return nil, err
-	}
-	return c.pricing.GetQuote(ctx, &pricing.GetQuoteInput{
-		ResourceType: pricing.ResourceVolume,
-		Action:       pricing.ActionCreate,
-		ResourceInfo: info,
+	return core.Scoped(ctx, "volume.QuoteCreateVolume", func(ctx context.Context) (*pricing.GetQuoteOutput, error) {
+		const op = "volume.QuoteCreateVolume"
+		info, err := buildVolumeQuoteInfo(op, in)
+		if err != nil {
+			return nil, err
+		}
+		return c.pricing.GetQuote(ctx, &pricing.GetQuoteInput{
+			ResourceType: pricing.ResourceVolume,
+			Action:       pricing.ActionCreate,
+			ResourceInfo: info,
+		})
 	})
 }
 
@@ -184,72 +186,74 @@ type createVolumeResponse struct {
 // and returns at once with Output.Volume holding only the new UUID and
 // Input.Name.
 func (c *Client) CreateVolume(ctx context.Context, in *CreateVolumeInput) (*CreateVolumeOutput, error) {
-	const op = "volume.CreateVolume"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if err := core.CheckMaxPrice(op, in.MaxPrice); err != nil {
-		return nil, err
-	}
-	body, err := buildCreateVolumeBody(op, in)
-	if err != nil {
-		return nil, err
-	}
-	info, err := buildVolumeQuoteInfo(op, in)
-	if err != nil {
-		return nil, err
-	}
-	if err := c.refuseIfVolumeNameExists(ctx, op, in.Name); err != nil {
-		return nil, err
-	}
+	return core.Scoped(ctx, "volume.CreateVolume", func(ctx context.Context) (*CreateVolumeOutput, error) {
+		const op = "volume.CreateVolume"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
+		}
+		if err := core.CheckMaxPrice(op, in.MaxPrice); err != nil {
+			return nil, err
+		}
+		body, err := buildCreateVolumeBody(op, in)
+		if err != nil {
+			return nil, err
+		}
+		info, err := buildVolumeQuoteInfo(op, in)
+		if err != nil {
+			return nil, err
+		}
+		if err := c.refuseIfVolumeNameExists(ctx, op, in.Name); err != nil {
+			return nil, err
+		}
 
-	quote, err := c.pricing.GetQuote(ctx, &pricing.GetQuoteInput{
-		ResourceType: pricing.ResourceVolume,
-		Action:       pricing.ActionCreate,
-		ResourceInfo: info,
+		quote, err := c.pricing.GetQuote(ctx, &pricing.GetQuoteInput{
+			ResourceType: pricing.ResourceVolume,
+			Action:       pricing.ActionCreate,
+			ResourceInfo: info,
+		})
+		if err != nil {
+			return nil, err
+		}
+		if err := core.CheckPriceAboveMax(op, quote.OptimumPrice, in.MaxPrice); err != nil {
+			return nil, err
+		}
+
+		projectID, err := c.c.RequireProjectID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		var resp createVolumeResponse
+		req := transport.Request{
+			Operation: op,
+			Method:    http.MethodPost,
+			URL:       c.volumeURL("v2", []string{projectID, "volumes"}, nil),
+			Body:      body,
+			OK:        []int{202},
+			// Once (ADR 0003): without it, a 401 would be retried once with a
+			// refreshed token, and net/http would replay a 307 or 308 redirect's
+			// method and body at the Location it names, either sending this
+			// create a second time. A create must never be resent.
+			Once: true,
+		}
+		status, err := c.c.DoJSONStatus(ctx, req, &resp)
+		if err != nil {
+			return nil, wrapAmbiguousVolumeCreateErr(op, err)
+		}
+		if resp.Data.UUID == "" {
+			return nil, &core.APIError{Operation: op, StatusCode: status,
+				Message: "create response had no id; the volume may exist, list volumes and match the name exactly before creating it again"}
+		}
+
+		fallback := Volume{UUID: resp.Data.UUID, Name: in.Name}
+		if in.NoWait {
+			return &CreateVolumeOutput{Volume: fallback, MonthlyPrice: quote.OptimumPrice}, nil
+		}
+		settled, waitErr := c.waitVolumeAvailable(ctx, op, resp.Data.UUID)
+		if settled == nil {
+			settled = &fallback
+		}
+		return &CreateVolumeOutput{Volume: *settled, MonthlyPrice: quote.OptimumPrice}, waitErr
 	})
-	if err != nil {
-		return nil, err
-	}
-	if err := core.CheckPriceAboveMax(op, quote.OptimumPrice, in.MaxPrice); err != nil {
-		return nil, err
-	}
-
-	projectID, err := c.c.RequireProjectID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var resp createVolumeResponse
-	req := transport.Request{
-		Operation: op,
-		Method:    http.MethodPost,
-		URL:       c.volumeURL("v2", []string{projectID, "volumes"}, nil),
-		Body:      body,
-		OK:        []int{202},
-		// Once (ADR 0003): without it, a 401 would be retried once with a
-		// refreshed token, and net/http would replay a 307 or 308 redirect's
-		// method and body at the Location it names, either sending this
-		// create a second time. A create must never be resent.
-		Once: true,
-	}
-	status, err := c.c.DoJSONStatus(ctx, req, &resp)
-	if err != nil {
-		return nil, wrapAmbiguousVolumeCreateErr(op, err)
-	}
-	if resp.Data.UUID == "" {
-		return nil, &core.APIError{Operation: op, StatusCode: status,
-			Message: "create response had no id; the volume may exist, list volumes and match the name exactly before creating it again"}
-	}
-
-	fallback := Volume{UUID: resp.Data.UUID, Name: in.Name}
-	if in.NoWait {
-		return &CreateVolumeOutput{Volume: fallback, MonthlyPrice: quote.OptimumPrice}, nil
-	}
-	settled, waitErr := c.waitVolumeAvailable(ctx, op, resp.Data.UUID)
-	if settled == nil {
-		settled = &fallback
-	}
-	return &CreateVolumeOutput{Volume: *settled, MonthlyPrice: quote.OptimumPrice}, waitErr
 }
 
 // wrapAmbiguousVolumeCreateErr wraps err, from the create POST just sent,

@@ -119,83 +119,86 @@ type quotePropertyWire struct {
 // GetQuote prices ResourceType as ResourceInfo describes it. It is a read
 // sent over POST, so it sets Idempotent explicitly and is retried after a
 // failure that may have already reached the server.
-func (c *Client) GetQuote(ctx context.Context, in *GetQuoteInput) (*GetQuoteOutput, error) {
-	const op = "pricing.GetQuote"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
+func (c *Client) GetQuote(ctx context.Context, in *GetQuoteInput) (out *GetQuoteOutput, err error) {
+	return core.Scoped(ctx, "pricing.GetQuote", func(ctx context.Context) (out *GetQuoteOutput, err error) {
+		const op = "pricing.GetQuote"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
+		}
 
-	action := in.Action
-	if action == "" {
-		action = ActionCreate
-	}
+		action := in.Action
+		if action == "" {
+			action = ActionCreate
+		}
 
-	var raw json.RawMessage
-	var sentCredentials []string
-	req := transport.Request{
-		Operation: op,
-		Method:    http.MethodPost,
-		URL:       c.c.RouteURL(routes.Route{Product: routes.ProductPortal, Version: "v1", Parts: []string{"price"}}),
-		Body: quoteBody{
-			ResourceType: in.ResourceType,
-			Action:       action,
-			ResourceInfo: in.ResourceInfo,
-		},
-		OK:                 []int{200},
-		Idempotent:         true,
-		MaxBody:            1 << 20,
-		Sensitive:          true,
-		NoRedirect:         true,
-		KeepObservedStatus: true,
-		SentCredentials:    &sentCredentials,
-	}
-	status, err := c.c.DoJSONStatus(ctx, req, &raw)
-	operationCredentials, observeErr := floatingip.Credentials(ctx)
-	if observeErr != nil {
-		return nil, invalidObservedQuote(status, errors.Join(err, observeErr))
-	}
-	sentCredentials = append(sentCredentials, operationCredentials...)
-	if quoteHasNumericCredential(sentCredentials) {
-		return nil, invalidObservedQuote(status, nil)
-	}
-	if err != nil {
-		if status/100 == 2 || status/100 == 3 {
+		var raw json.RawMessage
+		var sentCredentials []string
+		req := transport.Request{
+			Operation: op,
+			Method:    http.MethodPost,
+			URL:       c.c.RouteURL(routes.Route{Product: routes.ProductPortal, Version: "v1", Parts: []string{"price"}}),
+			Body: quoteBody{
+				ResourceType: in.ResourceType,
+				Action:       action,
+				ResourceInfo: in.ResourceInfo,
+			},
+			OK:                 []int{200},
+			Idempotent:         true,
+			SideEffectFree:     true,
+			MaxBody:            1 << 20,
+			Sensitive:          true,
+			NoRedirect:         true,
+			KeepObservedStatus: true,
+			SentCredentials:    &sentCredentials,
+		}
+		status, err := c.c.DoJSONStatus(ctx, req, &raw)
+		operationCredentials, observeErr := floatingip.Credentials(ctx)
+		if observeErr != nil {
+			return nil, invalidObservedQuote(status, errors.Join(err, observeErr))
+		}
+		sentCredentials = append(sentCredentials, operationCredentials...)
+		if quoteHasNumericCredential(sentCredentials) {
+			return nil, invalidObservedQuote(status, nil)
+		}
+		if err != nil {
+			if status/100 == 2 || status/100 == 3 {
+				return nil, invalidObservedQuote(status, err)
+			}
+			return nil, err
+		}
+		if floatingip.ComponentQuote(ctx) {
+			if err := floatingip.ValidateComponentWire(raw); err != nil {
+				return nil, invalidObservedQuote(status, err)
+			}
+		}
+		resp, err := decodeQuoteResponse(op, raw, sentCredentials)
+		if err != nil {
 			return nil, invalidObservedQuote(status, err)
 		}
-		return nil, err
-	}
-	if floatingip.ComponentQuote(ctx) {
-		if err := floatingip.ValidateComponentWire(raw); err != nil {
-			return nil, invalidObservedQuote(status, err)
+
+		price, err := validQuotePrice(op, action, resp.OptimumPrice)
+		if err != nil {
+			return nil, invalidObservedQuote(status, nil)
 		}
-	}
-	resp, err := decodeQuoteResponse(op, raw, sentCredentials)
-	if err != nil {
-		return nil, invalidObservedQuote(status, err)
-	}
 
-	price, err := validQuotePrice(op, action, resp.OptimumPrice)
-	if err != nil {
-		return nil, invalidObservedQuote(status, nil)
-	}
-
-	properties := make([]PriceProperty, len(resp.PropertiesPrice))
-	for i, p := range resp.PropertiesPrice {
-		properties[i] = PriceProperty(p)
-		properties[i].Name = transport.RedactErrorText(p.Name, sentCredentials...)
-		properties[i].Description = transport.RedactErrorText(p.Description, sentCredentials...)
-	}
-	out := &GetQuoteOutput{
-		OptimumPrice:    price,
-		OriginalPrice:   resp.OriginalPrice,
-		DiscountPrice:   resp.DiscountPrice,
-		DiscountPercent: resp.DiscountPercent,
-		Properties:      properties,
-	}
-	if quoteDecodedReflectsCredentials(out, sentCredentials) {
-		return nil, invalidObservedQuote(status, nil)
-	}
-	return out, nil
+		properties := make([]PriceProperty, len(resp.PropertiesPrice))
+		for i, p := range resp.PropertiesPrice {
+			properties[i] = PriceProperty(p)
+			properties[i].Name = transport.RedactErrorText(p.Name, sentCredentials...)
+			properties[i].Description = transport.RedactErrorText(p.Description, sentCredentials...)
+		}
+		out = &GetQuoteOutput{
+			OptimumPrice:    price,
+			OriginalPrice:   resp.OriginalPrice,
+			DiscountPrice:   resp.DiscountPrice,
+			DiscountPercent: resp.DiscountPercent,
+			Properties:      properties,
+		}
+		if quoteDecodedReflectsCredentials(out, sentCredentials) {
+			return nil, invalidObservedQuote(status, nil)
+		}
+		return out, nil
+	})
 }
 
 // validQuotePrice refuses absent and nonfinite prices. Only exact resize

@@ -13,16 +13,21 @@ import (
 	"danny.vn/vngcloud/internal/transport"
 )
 
+func testScopeContext() context.Context {
+	ctx, _ := transport.WithCredentialScope(context.Background())
+	return ctx
+}
+
 func TestResponseScopeCredentialBound(t *testing.T) {
-	ctx, unsafe, cancel := ResponseContext(context.Background())
+	ctx, unsafe, cancel := ResponseContext(testScopeContext())
 	defer cancel()
 	// Exercise observation through the actual authenticated transport boundary.
 	calls := 0
 	cfg := testutil.NewConfig(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { calls++; _, _ = w.Write([]byte(`{}`)) }))
 	client := core.ClientOf(cfg)
+	_, scope := transport.WithCredentialScope(ctx)
 	for i := range 257 {
-		observe := ctx.Value(observerKey{}).(func(string) ([]string, error))
-		_, err := observe(fmt.Sprintf("credential-%d", i))
+		_, err := scope.Observe(fmt.Sprintf("credential-%d", i))
 		if i < 256 && err != nil {
 			t.Fatal(err)
 		}
@@ -58,7 +63,7 @@ func TestReadJSONRejectsConflictingKnownFields(t *testing.T) {
 		var out struct {
 			ID string `json:"id"`
 		}
-		ctx, unsafe, cancel := ResponseContext(context.Background())
+		ctx, unsafe, cancel := ResponseContext(testScopeContext())
 		defer cancel()
 		err := ReadJSON(ctx, client, transport.Request{Operation: "read", Method: http.MethodGet, URL: client.Endpoint("vserver"), OK: []int{200}}, &out, unsafe)
 		if err == nil {
@@ -73,7 +78,7 @@ func TestExposurePermissionAndResponseLimitsRemainWithOverride(t *testing.T) {
 			w.WriteHeader(status)
 			_, _ = w.Write([]byte(`{"message":"synthetic refusal"}`))
 		}))
-		ctx, unsafe, cancel := ResponseContext(context.Background())
+		ctx, unsafe, cancel := ResponseContext(testScopeContext())
 		defer cancel()
 		_, err := Exposure(ctx, c, []string{"sg-1"}, true, unsafe)
 		var api *core.APIError

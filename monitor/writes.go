@@ -125,96 +125,97 @@ type CreateCheckOutput struct {
 // decode. The caller lists checks and looks for its name before trying
 // again.
 func (c *Client) CreateCheck(ctx context.Context, in *CreateCheckInput) (out *CreateCheckOutput, err error) {
-	const op = "monitor.CreateCheck"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	// CheckRequired treats a non-nil empty slice as set, so an empty but
-	// non-nil Locations passes it; check its length here too.
-	if len(in.Locations) == 0 {
-		return nil, fmt.Errorf("%w: %s requires at least one Locations entry", core.ErrInvalidInput, op)
-	}
+	return core.Scoped(ctx, "monitor.CreateCheck", func(ctx context.Context) (out *CreateCheckOutput, err error) {
+		const op = "monitor.CreateCheck"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
+		}
+		// CheckRequired treats a non-nil empty slice as set, so an empty but
+		// non-nil Locations passes it; check its length here too.
+		if len(in.Locations) == 0 {
+			return nil, fmt.Errorf("%w: %s requires at least one Locations entry", core.ErrInvalidInput, op)
+		}
 
-	method := in.Method
-	if method == "" {
-		method = http.MethodGet
-	}
-	headers := in.Headers
-	if headers == nil {
-		headers = map[string]string{}
-	}
-	query := in.Query
-	if query == nil {
-		query = map[string]string{}
-	}
-	timeout := in.Timeout
-	if timeout == 0 {
-		timeout = defaultTimeout
-	}
-	testFrequency := in.TestFrequency
-	if testFrequency == 0 {
-		testFrequency = defaultTestFrequency
-	}
-	tests := in.Tests
-	if tests == 0 {
-		tests = defaultTests
-	}
-	failedLocations := in.FailedLocations
-	if failedLocations == 0 {
-		failedLocations = len(in.Locations)
-	}
-	assertions := in.Assertions
-	if len(assertions) == 0 {
-		assertions = []Assertion{defaultAssertion}
-	}
+		method := in.Method
+		if method == "" {
+			method = http.MethodGet
+		}
+		headers := in.Headers
+		if headers == nil {
+			headers = map[string]string{}
+		}
+		query := in.Query
+		if query == nil {
+			query = map[string]string{}
+		}
+		timeout := in.Timeout
+		if timeout == 0 {
+			timeout = defaultTimeout
+		}
+		testFrequency := in.TestFrequency
+		if testFrequency == 0 {
+			testFrequency = defaultTestFrequency
+		}
+		tests := in.Tests
+		if tests == 0 {
+			tests = defaultTests
+		}
+		failedLocations := in.FailedLocations
+		if failedLocations == 0 {
+			failedLocations = len(in.Locations)
+		}
+		assertions := in.Assertions
+		if len(assertions) == 0 {
+			assertions = []Assertion{defaultAssertion}
+		}
 
-	body := checkWriteBody{
-		Type:    checkType,
-		Subtype: checkSubtype,
-		Name:    in.Name,
-		Config: CheckConfig{
-			Request: CheckRequest{
-				URL:         in.URL,
-				Method:      method,
-				Headers:     headers,
-				Query:       query,
-				Body:        in.Body,
-				Timeout:     timeout,
-				VerifiedSSL: true,
+		body := checkWriteBody{
+			Type:    checkType,
+			Subtype: checkSubtype,
+			Name:    in.Name,
+			Config: CheckConfig{
+				Request: CheckRequest{
+					URL:         in.URL,
+					Method:      method,
+					Headers:     headers,
+					Query:       query,
+					Body:        in.Body,
+					Timeout:     timeout,
+					VerifiedSSL: true,
+				},
+				Assertions: assertions,
 			},
-			Assertions: assertions,
-		},
-		Options: CheckOptions{
-			TestFrequency:   testFrequency,
-			Tests:           tests,
-			FailedLocations: failedLocations,
-		},
-		Locations:     in.Locations,
-		Notifications: normalizeNotifications(in.Notifications),
-	}
+			Options: CheckOptions{
+				TestFrequency:   testFrequency,
+				Tests:           tests,
+				FailedLocations: failedLocations,
+			},
+			Locations:     in.Locations,
+			Notifications: normalizeNotifications(in.Notifications),
+		}
 
-	var check Check
-	ctx, privacy := monitorPrivateContext(ctx)
-	privacy.addCheckRequest(body.Config.Request)
-	defer func() { err = redactChannelSecrets(err, privacy.values) }()
-	req := transport.Request{
-		Operation: op,
-		Method:    http.MethodPost,
-		URL:       c.route([]string{"uptimes"}),
-		Body:      body,
-		OK:        []int{201},
-	}
-	status, err := c.c.DoJSONStatus(ctx, req, &check)
-	if err != nil {
-		return nil, err
-	}
-	if err := privacy.check(op, status, check); err != nil {
-		return nil, err
-	}
-	if check.ID == "" {
-		return nil, &core.APIError{Operation: op, StatusCode: status, Message: "create response had no id"}
-	}
-	return &CreateCheckOutput{Check: check}, nil
+		var check Check
+		ctx, privacy := monitorPrivateContext(ctx)
+		privacy.addCheckRequest(body.Config.Request)
+		req := transport.Request{
+			Operation: op,
+			Method:    http.MethodPost,
+			URL:       c.route([]string{"uptimes"}),
+			Body:      body,
+			OK:        []int{201},
+		}
+		status, err := c.c.DoJSONStatus(ctx, req, &check)
+		if err != nil {
+			return nil, err
+		}
+		if err := privacy.check(op, status, check); err != nil {
+			return nil, err
+		}
+		if check.ID == "" {
+			return nil, &core.APIError{Operation: op, StatusCode: status, Message: "create response had no id"}
+		}
+		return &CreateCheckOutput{Check: check}, nil
+	})
 }
 
 // DeleteCheckInput identifies the check to delete.

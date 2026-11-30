@@ -61,6 +61,9 @@ func invalidQuoteResponse(op string) error {
 }
 
 func invalidObservedQuote(status int, cause error) error {
+	if limit := core.CredentialLimitError("pricing.GetQuote", cause); limit != nil {
+		return limit
+	}
 	var safe []error
 	for _, sentinel := range []error{context.Canceled, context.DeadlineExceeded, io.EOF, io.ErrUnexpectedEOF, transport.ErrBodyTooLarge, core.ErrUnpriced, core.ErrAuth, core.ErrPermission} {
 		if errors.Is(cause, sentinel) {

@@ -119,6 +119,9 @@ type Request struct {
 	// effect, such as a price quote.
 	Idempotent bool
 
+	// SideEffectFree marks a non-GET request that cannot change remote state.
+	SideEffectFree bool
+
 	// NoRedirect refuses redirects without changing retries.
 	NoRedirect bool
 
@@ -266,6 +269,9 @@ func (c *Client) doJSONStatus(ctx context.Context, req Request, out any, client 
 
 	req.resetSentCredentials()
 	if err := req.observeCredential(ctx, ""); err != nil {
+		if req.NotSent != nil {
+			*req.NotSent = true
+		}
 		return 0, err
 	}
 	statusCode, _, body, err := c.doAuthenticated(ctx, req, client)
@@ -409,11 +415,12 @@ func (c *Client) send(ctx context.Context, req Request, client *http.Client) (in
 	// it must return whatever it has. Once forces it to 0: exactly one
 	// attempt, whatever the response, per ADR 0003 rule 3.
 	maxAttempts := c.retryCount
+	_, screened := ctx.Value(credentialScreenKey{}).(func([]string) error)
 	sendClient := redirectClient(client)
 	if req.Once {
 		maxAttempts = 0
 	}
-	if req.Once || req.NoRedirect {
+	if req.Once || req.NoRedirect || screened {
 		// A redirect can replay the method and body at another route.
 		sendClient = refuseRedirects(sendClient)
 	}
@@ -439,7 +446,7 @@ func (c *Client) send(ctx context.Context, req Request, client *http.Client) (in
 			}
 			httpReq.Header.Set(key, value)
 		}
-		if req.Once {
+		if req.Once || screened {
 			// net/http retries inside Do, below the SDK retry loop. A nil
 			// body or http.NoBody permits replay even without GetBody; keep
 			// an empty, non-rewindable stream so both HTTP versions refuse it.
@@ -477,9 +484,14 @@ func (c *Client) send(ctx context.Context, req Request, client *http.Client) (in
 		if err := req.observeCredential(ctx, credential); err != nil {
 			return 0, "", nil, sentToken, err
 		}
+		release, err := req.authorizeCredential(ctx)
+		if err != nil {
+			return 0, "", nil, sentToken, err
+		}
 		req.recordSentCredential(credential)
 		start := time.Now()
 		httpReq, finishSend := req.observeSend(httpReq, sendClient)
+		release()
 		resp, err := sendClient.Do(httpReq)
 		finishSend(resp != nil, err)
 		duration := time.Since(start)
@@ -545,26 +557,6 @@ func (c *Client) send(ctx context.Context, req Request, client *http.Client) (in
 	}
 
 	return 0, "", nil, sentToken, &APIError{Operation: req.Operation, Retryable: retryableForContext(ctx, lastRetryable), Err: sanitizeNetworkError(lastErr, req.redactValues())}
-}
-
-func readBody(r io.Reader, maxBody int64) ([]byte, error) {
-	if maxBody <= 0 {
-		maxBody = 8 << 20
-	}
-	if maxBody == 1<<63-1 {
-		maxBody--
-	}
-	data, err := io.ReadAll(io.LimitReader(r, maxBody+1))
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return nil, err
-	}
-	if int64(len(data)) > maxBody {
-		return nil, ErrBodyTooLarge
-	}
-	if err != nil {
-		return nil, err
-	}
-	return data, nil
 }
 
 // retryableForContext reports retryable, unless ctx is already done: a

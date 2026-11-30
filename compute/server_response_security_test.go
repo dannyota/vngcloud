@@ -19,7 +19,24 @@ import (
 	"time"
 
 	"danny.vn/vngcloud"
+	"danny.vn/vngcloud/internal/core"
+	"danny.vn/vngcloud/internal/transport"
 )
+
+func serverTestContext() context.Context {
+	ctx, _ := transport.WithCredentialScope(context.Background())
+	return ctx
+}
+
+func finishServerOperation[T any](scope *serverResponseScope, op string, out **T, resultErr *error) {
+	core.FinalizeCredentialScope(scope.observer, op, resultErr, func(values []string, sent, exhausted bool) {
+		if exhausted {
+			*out = nil
+			return
+		}
+		serverFinalizer[T](&scope, op)(values, sent, exhausted, out, resultErr)
+	})
+}
 
 type serverTestCredentials struct{ calls atomic.Int32 }
 
@@ -172,7 +189,9 @@ func TestServerWaitCredentialExhaustionWithholdsRetainedOutput(t *testing.T) {
 		}
 		_, _ = w.Write([]byte(`{"data":{"uuid":"server-1","status":"CREATING"}}`))
 	}), 0)
-	out, err := c.waitServerActive(context.Background(), "compute.CreateServer", "server-1")
+	out, err := core.Scoped(context.Background(), "compute.CreateServer", func(ctx context.Context) (*Server, error) {
+		return c.waitServerActive(ctx, "compute.CreateServer", "server-1")
+	})
 	assertNoUnsafeServerOutput(t, out, err)
 	if sends.Load() != 256 {
 		t.Fatalf("sends=%d, want 256", sends.Load())
@@ -444,7 +463,7 @@ func TestServerSanitizesHiddenJoinedCausesAndAPIMetadata(t *testing.T) {
 	const credential = "synthetic-hidden-token"
 	for _, metadata := range []bool{false, true} {
 		t.Run(strconv.FormatBool(metadata), func(t *testing.T) {
-			_, scope := serverOperationContext(context.Background())
+			_, scope := serverOperationContext(serverTestContext())
 			if _, err := scope.observe(credential); err != nil {
 				t.Fatal(err)
 			}
@@ -610,7 +629,7 @@ func TestServerRedactedSentinelIdentities(t *testing.T) {
 	} {
 		t.Run(target.Error(), func(t *testing.T) {
 			credential := target.Error()
-			_, scope := serverOperationContext(context.Background())
+			_, scope := serverOperationContext(serverTestContext())
 			if _, err := scope.observe(credential); err != nil {
 				t.Fatal(err)
 			}
@@ -668,7 +687,7 @@ func TestServerRedactedIdentityWithoutSentinelList(t *testing.T) {
 			case "joined":
 				err = errors.Join(target, context.Canceled, vngcloud.ErrAuth)
 			}
-			_, scope := serverOperationContext(context.Background())
+			_, scope := serverOperationContext(serverTestContext())
 			if _, observeErr := scope.observe(credential); observeErr != nil {
 				t.Fatal(observeErr)
 			}
@@ -724,7 +743,7 @@ func TestServerAPIMetadataAsChecksEveryStringField(t *testing.T) {
 	for _, field := range []string{"Operation", "Code", "Message"} {
 		t.Run(field, func(t *testing.T) {
 			const credential = "canceled"
-			_, scope := serverOperationContext(context.Background())
+			_, scope := serverOperationContext(serverTestContext())
 			if _, err := scope.observe(credential); err != nil {
 				t.Fatal(err)
 			}
@@ -756,7 +775,7 @@ func TestServerAPIMetadataAsChecksEveryStringField(t *testing.T) {
 }
 
 func TestServerWithheldAPIMetadataKeepsIdentities(t *testing.T) {
-	_, scope := serverOperationContext(context.Background())
+	_, scope := serverOperationContext(serverTestContext())
 	if _, err := scope.observe("503"); err != nil {
 		t.Fatal(err)
 	}
@@ -777,7 +796,7 @@ func TestServerWithheldAPIMetadataKeepsIdentities(t *testing.T) {
 }
 
 func TestServerAPIMetadataAsTracksLaterCredentials(t *testing.T) {
-	_, scope := serverOperationContext(context.Background())
+	_, scope := serverOperationContext(serverTestContext())
 	if _, err := scope.observe("canceled"); err != nil {
 		t.Fatal(err)
 	}
@@ -798,5 +817,76 @@ func TestServerAPIMetadataAsTracksLaterCredentials(t *testing.T) {
 	assertSafeServerCauseTree(t, err, "synthetic-later-token")
 	if !errors.Is(err, context.Canceled) {
 		t.Fatal("metadata refusal lost cancellation identity")
+	}
+}
+
+func TestServerCredentialScopeExhaustionClearsOutput(t *testing.T) {
+	_, scope := serverOperationContext(serverTestContext())
+	for i := range 256 {
+		if _, err := scope.observe(fmt.Sprintf("synthetic-credential-%03d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := scope.observe("overflow-credential"); !errors.Is(err, transport.ErrCredentialLimit) {
+		t.Fatalf("overflow: %v", err)
+	}
+	out := &GetServerOutput{}
+	var err error
+	finishServerOperation(scope, "compute.GetServer", &out, &err)
+	var api *vngcloud.APIError
+	if out != nil || !errors.Is(err, transport.ErrCredentialLimit) || !errors.As(err, &api) || api.Code != "InvalidResponse" || api.Retryable {
+		t.Fatalf("out=%v err=%v", out, err)
+	}
+}
+
+func TestServerToggleCredentialLimitBeforeMutation(t *testing.T) {
+	for _, action := range []string{"start", "stop", "reboot"} {
+		t.Run(action, func(t *testing.T) {
+			var writes atomic.Int32
+			c, _, _ := newServerSecurityClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet {
+					writes.Add(1)
+					w.WriteHeader(http.StatusAccepted)
+					return
+				}
+				status := "ACTIVE"
+				if action == "start" {
+					status = "STOPPED"
+				}
+				_, _ = fmt.Fprintf(w, `{"data":{"uuid":"server-1","status":%q}}`, status)
+			}), 0)
+			ctx, scope := transport.WithCredentialScope(context.Background())
+			for i := range 255 {
+				if _, err := scope.Observe(fmt.Sprintf("filler-%03d", i)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var err error
+			switch action {
+			case "start":
+				_, err = c.StartServer(ctx, &StartServerInput{ServerID: "server-1", NoWait: true})
+			case "stop":
+				_, err = c.StopServer(ctx, &StopServerInput{ServerID: "server-1", NoWait: true})
+			case "reboot":
+				_, err = c.RebootServer(ctx, &RebootServerInput{ServerID: "server-1", NoWait: true})
+			}
+			if !errors.Is(err, transport.ErrCredentialLimit) || errors.Is(err, ErrNotSettled) || writes.Load() != 0 {
+				t.Fatalf("error=%v writes=%d", err, writes.Load())
+			}
+		})
+	}
+}
+
+func TestCreateSSHKeyScopeExhaustionAfterPost(t *testing.T) {
+	ctx, scope := transport.WithCredentialScope(context.Background())
+	c, _, _ := newServerSecurityClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = scope.Observe(strings.Repeat("x", (1<<20)+1))
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"data":{"id":"key-1","privateKey":"synthetic-key"}}`))
+	}), 0)
+	out, err := c.CreateSSHKey(ctx, &CreateSSHKeyInput{Name: "test"})
+	var api *core.APIError
+	if out != nil || !errors.Is(err, transport.ErrCredentialLimit) || !errors.Is(err, core.ErrNotSettled) || !errors.As(err, &api) || api.Code != "InvalidResponse" {
+		t.Fatalf("out=%v err=%v", out, err)
 	}
 }

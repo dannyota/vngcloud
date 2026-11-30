@@ -35,6 +35,8 @@ type quotaAttemptEvidence struct {
 	key       quotaAttemptKey
 	sent      string
 	status    int
+	blocked   bool
+	scope     *transport.CredentialScope
 }
 
 func (l *quotaWriteLock) acquire(ctx context.Context) error {
@@ -105,25 +107,75 @@ type quotaAttempt struct {
 	key         quotaAttemptKey
 	result      quotaWriteResult
 	credentials *monitorReadCredentials
+	scope       *transport.CredentialScope
 	bound       time.Duration
+	blocked     bool
+	completed   bool
 	// A read failure is inconclusive. Only an evidenced rejection may set rejected.
 	reconcile func(context.Context) (quotaAttemptResolution, error)
 }
 
-func quotaUnsettled(op string, cause error) error {
+func (c *Client) quotaCredentialScope(ctx context.Context, kind string) (context.Context, *transport.CredentialScope) {
+	attempt := c.quotaAttempts[kind]
+	if attempt != nil && attempt.scope != nil {
+		ctx = transport.ContextWithCredentialScope(ctx, attempt.scope)
+	}
+	ctx, scope := transport.WithCredentialScope(ctx)
+	if attempt != nil {
+		if attempt.blocked {
+			scope.RestoreBlockedMutation()
+		} else {
+			scope.RestoreMutationEvidence()
+		}
+	}
+	return ctx, scope
+}
+
+func quotaScopeExhausted(scope *transport.CredentialScope) bool {
+	_, err := scope.Observe("")
+	return errors.Is(err, transport.ErrCredentialLimit)
+}
+
+func quotaBlockedError(op string) error {
+	return quotaPending(op, &core.APIError{Operation: op, Code: "InvalidResponse", Message: "credential observation failed; response withheld", Err: transport.ErrCredentialLimit})
+}
+
+func (c *Client) blockQuotaAttemptLocked(kind string) {
+	a := c.quotaAttempts[kind]
+	if a == nil {
+		return
+	}
+	result := quotaWriteResult{sent: a.result.sent, status: a.result.status, sentAt: a.result.sentAt}
+	*a = quotaAttempt{blocked: true, result: result}
+	if kind == "synthetic" {
+		evidence := &quotaAttemptEvidence{sent: result.sent, status: result.status, blocked: true}
+		if result.sentAt != nil {
+			evidence.sentAt, evidence.hasSentAt = *result.sentAt, true
+		}
+		c.quotaMu.syntheticEvidence = evidence
+	}
+}
+
+type pendingQuotaError struct {
+	op    string
+	cause error
+}
+
+func (e *pendingQuotaError) Error() string {
+	return e.op + ": quota attempt remains unresolved; reconcile reads and inspect billing before another write"
+}
+
+func (e *pendingQuotaError) Unwrap() error { return e.cause }
+
+func quotaPending(op string, cause error) error {
 	var api *core.APIError
 	if errors.As(cause, &api) && api.Operation != op {
-		// A retained reconciler belongs to the original intent. Copy its safe
-		// metadata for this caller and keep every original cause for errors.Is.
 		safe := *api
 		safe.Operation = op
 		safe.Err = cause
 		cause = &safe
 	}
-	if cause == nil {
-		return fmt.Errorf("%s: quota attempt remains unresolved; reconcile reads and inspect billing before another write: %w", op, core.ErrNotSettled)
-	}
-	return fmt.Errorf("%s: quota attempt remains unresolved; reconcile reads and inspect billing before another write: %w: %w", op, core.ErrNotSettled, cause)
+	return &pendingQuotaError{op: op, cause: cause}
 }
 
 // reconcileQuotaAttempt runs under quotaMu, before preparation of any new write.
@@ -140,17 +192,20 @@ func (c *Client) reconcileQuotaAttempt(ctx context.Context, key quotaAttemptKey)
 	} else {
 		resolution, err = attempt.reconcile(ctx)
 	}
+	if attempt.scope != nil && quotaScopeExhausted(attempt.scope) {
+		return &attempt.result, errors.Join(err, quotaBlockedError(key.operation)), true
+	}
 	if err != nil {
-		return &attempt.result, quotaUnsettled(key.operation, err), true
+		return &attempt.result, quotaPending(key.operation, err), true
 	}
 	if resolution.rejected != nil {
-		c.clearQuotaAttempt(key.kind)
+		c.completeQuotaAttempt(key.kind)
 		return nil, resolution.rejected, true
 	}
 	if !resolution.confirmed {
-		return &attempt.result, quotaUnsettled(key.operation, nil), true
+		return &attempt.result, quotaPending(key.operation, nil), true
 	}
-	c.clearQuotaAttempt(key.kind)
+	c.completeQuotaAttempt(key.kind)
 	if !key.matches(attempt.key) {
 		return nil, fmt.Errorf("%s: prior %s attempt confirmed a changed quota state; reread before another write: %w", key.operation, attempt.key.operation, core.ErrInvalidInput), true
 	}
@@ -172,7 +227,7 @@ func (c *Client) recordQuotaAttempt(attempt *quotaAttempt) {
 	}
 	c.quotaAttempts[attempt.key.kind] = attempt
 	if attempt.key.kind == "synthetic" {
-		evidence := &quotaAttemptEvidence{key: attempt.key, sent: attempt.result.sent, status: attempt.result.status}
+		evidence := &quotaAttemptEvidence{key: attempt.key, sent: attempt.result.sent, status: attempt.result.status, scope: attempt.scope}
 		if attempt.result.sentAt != nil {
 			evidence.sentAt = *attempt.result.sentAt
 			evidence.hasSentAt = true
@@ -194,14 +249,14 @@ func createQuotaOutput(result *quotaWriteResult) *CreateNotificationQuotaOutput 
 }
 
 // sendQuotaMutation uses transport send evidence and known 4xx refusals.
-func (c *Client) sendQuotaMutation(ctx context.Context, req transport.Request, credentials *monitorReadCredentials) ([]byte, error, bool) {
+func (c *Client) sendQuotaMutation(ctx context.Context, req transport.Request, credentials *monitorReadCredentials) ([]byte, bool, error) {
 	req.Once = true
 	raw, status, err, notSent := c.quotaRequestOutcome(ctx, req, credentials)
 	if err == nil {
-		return raw, nil, false
+		return raw, false, nil
 	}
 	if notSent {
-		return nil, err, true
+		return nil, true, err
 	}
 	var api *core.APIError
 	definite := status >= 400 && status < 500
@@ -212,7 +267,7 @@ func (c *Client) sendQuotaMutation(ctx context.Context, req transport.Request, c
 	} else {
 		err = monitorReadError(req.Operation, status, "RequestFailed", "quota request failed", err)
 	}
-	return nil, err, definite
+	return nil, definite, err
 }
 
 func (c *Client) requireNotificationAbsent(ctx context.Context, op, kind string, credentials *monitorReadCredentials) error {
@@ -243,6 +298,12 @@ func decodeQuotaOrder(op string, raw []byte, redirect string) (quotaWriteResult,
 // kind until a read confirms it. Clients and processes do not share this ledger.
 func (c *Client) CreateNotificationQuota(ctx context.Context, in *CreateNotificationQuotaInput) (out *CreateNotificationQuotaOutput, err error) {
 	const op = "monitor.CreateNotificationQuota"
+	finalized := false
+	defer func() {
+		if !finalized {
+			c.finalizeQuota(nil, "", op, &err, quotaWriteResult{}, nil)
+		}
+	}()
 	if err := core.CheckRequired(op, in); err != nil {
 		return nil, err
 	}
@@ -258,31 +319,29 @@ func (c *Client) CreateNotificationQuota(ctx context.Context, in *CreateNotifica
 		return nil, err
 	}
 	defer c.quotaMu.release()
+	ctx, scope := c.quotaCredentialScope(ctx, kind)
 	credentials := new(monitorReadCredentials)
 	if attempt := c.quotaAttempts[kind]; attempt != nil && attempt.credentials != nil {
 		credentials = attempt.credentials
 	}
 	defer func() {
-		var api *core.APIError
-		if errors.As(err, &api) && api.Message == "quota credential safety limit exceeded" {
-			// No retained string is safe to project after a credential was omitted.
+		c.finalizeQuota(scope, kind, op, &err, quotaWriteResult{sent: "unknown"}, func(exhausted bool, values []string) {
+			if exhausted {
+				out = nil
+			}
 			if out != nil {
-				out.OrderID = ""
-				out.Quota = nil
+				c.scrubQuotaWriteResult(&quotaWriteResult{quota: out.Quota}, values)
+				out.OrderID, _ = c.c.RedactError(out.OrderID, "", values...)
 			}
 			if attempt := c.quotaAttempts[kind]; attempt != nil {
-				attempt.result.orderID = ""
-				attempt.result.quota = nil
+				c.scrubQuotaWriteResult(&attempt.result, values)
 			}
-		}
-		if out != nil {
-			c.scrubQuotaWriteResult(&quotaWriteResult{quota: out.Quota}, *credentials)
-			out.OrderID, _ = c.c.RedactError(out.OrderID, "", (*credentials)...)
-		}
-		if attempt := c.quotaAttempts[kind]; attempt != nil {
-			c.scrubQuotaWriteResult(&attempt.result, *credentials)
-		}
+		})
+		finalized = true
 	}()
+	if attempt := c.quotaAttempts[kind]; attempt != nil && (attempt.blocked || quotaScopeExhausted(scope)) {
+		return &CreateNotificationQuotaOutput{}, quotaBlockedError(op)
+	}
 	key := quotaAttemptKey{operation: op, kind: kind, packageID: input.PackageID, monthPeriod: 1}
 	// An omitted package means the original resolved default while reconciling,
 	// rather than permission to resolve a different catalog default and reorder.
@@ -290,11 +349,14 @@ func (c *Client) CreateNotificationQuota(ctx context.Context, in *CreateNotifica
 		key.packageID = attempt.key.packageID
 	}
 	if result, err, handled := c.reconcileQuotaAttempt(ctx, key); handled {
+		if quotaScopeExhausted(scope) {
+			return createQuotaOutput(result), err
+		}
 		if err != nil && errors.Is(err, core.ErrInvalidInput) {
 			return nil, err
 		}
 		// A different operation must not expose its result as a create result.
-		if attempt := c.quotaAttempts[kind]; attempt != nil && !key.matches(attempt.key) {
+		if attempt := c.quotaAttempts[kind]; attempt != nil && !attempt.completed && !key.matches(attempt.key) {
 			return nil, err
 		}
 		return createQuotaOutput(result), err
@@ -321,23 +383,23 @@ func (c *Client) CreateNotificationQuota(ctx context.Context, in *CreateNotifica
 		return nil, quotaResponseError(op)
 	}
 	key.packageID = terms.packageID
-	attempt := &quotaAttempt{key: key, credentials: credentials, reconcile: c.notificationCreateReconciler(op, terms, credentials)}
+	attempt := &quotaAttempt{key: key, credentials: credentials, scope: scope, reconcile: c.notificationCreateReconciler(op, terms, credentials)}
 	body := terms.orderBody()
-	raw, sendErr, definite := c.sendQuotaMutation(ctx, transport.Request{Operation: op, Method: http.MethodPost, URL: c.billingRoute("v1", []string{kind, "quota"}), Body: body, OK: []int{http.StatusOK}}, credentials)
+	raw, definite, sendErr := c.sendQuotaMutation(ctx, transport.Request{Operation: op, Method: http.MethodPost, URL: c.billingRoute("v1", []string{kind, "quota"}), Body: body, OK: []int{http.StatusOK}}, credentials)
 	if definite {
 		return nil, sendErr
 	}
 	c.recordQuotaAttempt(attempt)
 	if sendErr != nil {
-		return createQuotaOutput(&attempt.result), quotaUnsettled(op, sendErr)
+		return createQuotaOutput(&attempt.result), quotaPending(op, sendErr)
 	}
 	result, err := decodeQuotaOrder(op, raw, body.RedirectURL)
 	if err != nil {
-		return createQuotaOutput(&attempt.result), quotaUnsettled(op, err)
+		return createQuotaOutput(&attempt.result), quotaPending(op, err)
 	}
 	attempt.result = result
 	if result.paymentPending {
-		return createQuotaOutput(&result), quotaUnsettled(op, nil)
+		return createQuotaOutput(&result), quotaPending(op, nil)
 	}
 	if input.NoWait {
 		return createQuotaOutput(&result), nil
@@ -346,7 +408,7 @@ func (c *Client) CreateNotificationQuota(ctx context.Context, in *CreateNotifica
 	if err != nil {
 		return createQuotaOutput(&result), err
 	}
-	c.clearQuotaAttempt(kind)
+	c.completeQuotaAttempt(kind)
 	result.quota = resolution.quota
 	return createQuotaOutput(&result), nil
 }
@@ -361,29 +423,10 @@ func (c *Client) scrubQuotaWriteResult(result *quotaWriteResult, credentials mon
 }
 
 // Callers hold quotaMu; the short lock also protects early-error readers.
-func (c *Client) clearQuotaAttempt(kind string) {
+func (c *Client) completeQuotaAttempt(kind string) {
 	c.quotaMu.attemptMu.Lock()
 	defer c.quotaMu.attemptMu.Unlock()
-	delete(c.quotaAttempts, kind)
-	if kind == "synthetic" {
-		c.quotaMu.syntheticEvidence = nil
+	if a := c.quotaAttempts[kind]; a != nil {
+		a.completed = true
 	}
-}
-
-func (c *Client) syntheticCreateEarlyEvidence() (*CreateSyntheticQuotaOutput, int, bool) {
-	c.quotaMu.attemptMu.Lock()
-	defer c.quotaMu.attemptMu.Unlock()
-	a := c.quotaMu.syntheticEvidence
-	if a == nil {
-		return nil, 0, false
-	}
-	sent := a.sent
-	if sent == "" {
-		sent = "unknown"
-	}
-	out := &CreateSyntheticQuotaOutput{QuotaMutationOutcome: QuotaMutationOutcome{Sent: sent, Stage: "unconfirmed"}}
-	if a.hasSentAt {
-		out.SentAt = copyQuotaTime(&a.sentAt)
-	}
-	return out, a.status, true
 }

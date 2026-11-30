@@ -60,117 +60,120 @@ type SyntheticPackage struct {
 
 // ListSyntheticPackages keeps class option identifiers separate from v1
 // package identifiers. No relationship between these catalogs is evidenced.
-func (c *Client) ListSyntheticPackages(ctx context.Context, _ *ListSyntheticPackagesInput) (*ListSyntheticPackagesOutput, error) {
-	const op = "monitor.ListSyntheticPackages"
-	var credentials monitorReadCredentials
-	// Count sanitized bodies, which can expand when JSON escapes strings.
-	// Discarded retry bodies remain bounded independently by the transport.
-	reader := quotaCompositeReader{client: c, credentials: &credentials}
-	classes, err := reader.read(ctx, op, "v2", "synthetic", "quota-class")
-	if err != nil {
-		return nil, err
-	}
-	items, err := decodeSyntheticClasses(op, classes)
-	if err != nil {
-		return nil, err
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	raw, err := reader.read(ctx, op, "v1", "synthetic", "packages")
-	if err != nil {
-		return nil, err
-	}
-	packages, err := decodeSyntheticCatalogPackages(op, raw)
-	if err != nil {
-		return nil, err
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	raw, err = reader.read(ctx, op, "v1", "settings")
-	if err != nil {
-		return nil, err
-	}
-	o := quotaObjectOf(raw)
-	periods, ok := quotaArray(o.fields["monthPeriods"])
-	out := &ListSyntheticPackagesOutput{Items: items, Packages: packages, MonthPeriods: make([]int, 0, len(periods)), MaxMonthPeriodForFreeQuota: o.integer("maxMonthPeriodForFreeQuota", false), PaymentMethod: o.text("paymentMethod", false)}
-	seen := map[int]bool{}
-	for _, period := range periods {
-		p := quotaObjectOf(quotaPeriodJSON(period))
-		value := p.integer("period", false)
-		if p.invalid || value <= 0 || seen[value] {
-			return nil, quotaResponseError(op)
-		}
-		seen[value] = true
-		out.MonthPeriods = append(out.MonthPeriods, value)
-	}
-	if o.invalid || !ok || len(periods) == 0 || out.MaxMonthPeriodForFreeQuota <= 0 {
-		return nil, quotaResponseError(op)
-	}
-	if len(out.Items) > 64 {
-		return nil, quotaResponseError(op)
-	}
-	slices.SortFunc(out.Items, compareSyntheticClasses)
-	// Validate the entire fan-out before using any peer ID as a path segment.
-	for _, class := range out.Items {
-		if core.CheckPathID(op, "ClassID", class.ID) != nil {
-			return nil, quotaResponseError(op)
-		}
-	}
-	for i := range out.Items {
-		class := &out.Items[i]
-		raw, err := reader.read(ctx, op, "v2", "synthetic", "quota-class", class.ID, "packages")
+func (c *Client) ListSyntheticPackages(ctx context.Context, _ *ListSyntheticPackagesInput) (finalOut *ListSyntheticPackagesOutput, finalErr error) {
+	return core.Scoped(ctx, "monitor.ListSyntheticPackages", func(ctx context.Context) (finalOut *ListSyntheticPackagesOutput, finalErr error) {
+		const op = "monitor.ListSyntheticPackages"
+		var credentials monitorReadCredentials
+		// Count sanitized bodies, which can expand when JSON escapes strings.
+		// Discarded retry bodies remain bounded independently by the transport.
+		reader := quotaCompositeReader{client: c, credentials: &credentials}
+		classes, err := reader.read(ctx, op, "v2", "synthetic", "quota-class")
 		if err != nil {
 			return nil, err
 		}
-		class.Packages, err = decodeSyntheticClassPackages(op, raw)
+		items, err := decodeSyntheticClasses(op, classes)
 		if err != nil {
 			return nil, err
 		}
-	}
-	for i := range out.Packages {
-		p := &out.Packages[i]
-		if p.Price != nil {
-			p.MonthPeriods = catalogPeriods(out.MonthPeriods, out.MaxMonthPeriodForFreeQuota, *p.Price == 0)
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-	}
-	offers := indexSyntheticOffers(out.Items)
-	for i := range out.Items {
-		class := &out.Items[i]
-		for j := range class.Options {
-			option := &class.Options[j]
-			if offer := offers[option.PackageID]; offer.matches(class.ID, 0, option.Location) && offer.pkg.Price != nil && *offer.pkg.Price == 0 {
-				option.MonthPeriods = catalogPeriods(out.MonthPeriods, out.MaxMonthPeriodForFreeQuota, true)
+		raw, err := reader.read(ctx, op, "v1", "synthetic", "packages")
+		if err != nil {
+			return nil, err
+		}
+		packages, err := decodeSyntheticCatalogPackages(op, raw)
+		if err != nil {
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		raw, err = reader.read(ctx, op, "v1", "settings")
+		if err != nil {
+			return nil, err
+		}
+		o := quotaObjectOf(raw)
+		periods, ok := quotaArray(o.fields["monthPeriods"])
+		out := &ListSyntheticPackagesOutput{Items: items, Packages: packages, MonthPeriods: make([]int, 0, len(periods)), MaxMonthPeriodForFreeQuota: o.integer("maxMonthPeriodForFreeQuota", false), PaymentMethod: o.text("paymentMethod", false)}
+		seen := map[int]bool{}
+		for _, period := range periods {
+			p := quotaObjectOf(quotaPeriodJSON(period))
+			value := p.integer("period", false)
+			if p.invalid || value <= 0 || seen[value] {
+				return nil, quotaResponseError(op)
+			}
+			seen[value] = true
+			out.MonthPeriods = append(out.MonthPeriods, value)
+		}
+		if o.invalid || !ok || len(periods) == 0 || out.MaxMonthPeriodForFreeQuota <= 0 {
+			return nil, quotaResponseError(op)
+		}
+		if len(out.Items) > 64 {
+			return nil, quotaResponseError(op)
+		}
+		slices.SortFunc(out.Items, compareSyntheticClasses)
+		// Validate the entire fan-out before using any peer ID as a path segment.
+		for _, class := range out.Items {
+			if core.CheckPathID(op, "ClassID", class.ID) != nil {
+				return nil, quotaResponseError(op)
 			}
 		}
-	}
-	// A later read can reveal another credential; scrub earlier strings again
-	// before returning any component of the composed result.
-	for i := range out.Items {
-		p := &out.Items[i]
-		c.scrubCatalogText(&credentials, &p.ID, &p.Name, &p.Status, &p.Description)
-		for j := range p.Packages {
-			pkg := &p.Packages[j]
-			c.scrubCatalogText(&credentials, &pkg.ID, &pkg.Name, &pkg.TierName)
+		for i := range out.Items {
+			class := &out.Items[i]
+			raw, err := reader.read(ctx, op, "v2", "synthetic", "quota-class", class.ID, "packages")
+			if err != nil {
+				return nil, err
+			}
+			class.Packages, err = decodeSyntheticClassPackages(op, raw)
+			if err != nil {
+				return nil, err
+			}
 		}
-		for j := range p.Options {
-			c.scrubCatalogText(&credentials, &p.Options[j].PackageID)
+		for i := range out.Packages {
+			p := &out.Packages[i]
+			if p.Price != nil {
+				p.MonthPeriods = catalogPeriods(out.MonthPeriods, out.MaxMonthPeriodForFreeQuota, *p.Price == 0)
+			}
 		}
-	}
-	for i := range out.Packages {
-		p := &out.Packages[i]
-		c.scrubCatalogText(&credentials, &p.ID, &p.Name)
-	}
-	c.scrubCatalogText(&credentials, &out.PaymentMethod)
+		offers := indexSyntheticOffers(out.Items)
+		for i := range out.Items {
+			class := &out.Items[i]
+			for j := range class.Options {
+				option := &class.Options[j]
+				if offer := offers[option.PackageID]; offer.matches(class.ID, 0, option.Location) && offer.pkg.Price != nil && *offer.pkg.Price == 0 {
+					option.MonthPeriods = catalogPeriods(out.MonthPeriods, out.MaxMonthPeriodForFreeQuota, true)
+				}
+			}
+		}
+		// A later read can reveal another credential; scrub earlier strings again
+		// before returning any component of the composed result.
+		for i := range out.Items {
+			p := &out.Items[i]
+			c.scrubCatalogText(&credentials, &p.ID, &p.Name, &p.Status, &p.Description)
+			for j := range p.Packages {
+				pkg := &p.Packages[j]
+				c.scrubCatalogText(&credentials, &pkg.ID, &pkg.Name, &pkg.TierName)
+			}
+			for j := range p.Options {
+				c.scrubCatalogText(&credentials, &p.Options[j].PackageID)
+			}
+		}
+		for i := range out.Packages {
+			p := &out.Packages[i]
+			c.scrubCatalogText(&credentials, &p.ID, &p.Name)
+		}
+		c.scrubCatalogText(&credentials, &out.PaymentMethod)
 
-	slices.SortFunc(out.Packages, func(a, b SyntheticPackage) int {
-		if n := strings.Compare(a.Name, b.Name); n != 0 {
-			return n
-		}
-		return strings.Compare(a.ID, b.ID)
+		slices.SortFunc(out.Packages, func(a, b SyntheticPackage) int {
+			if n := strings.Compare(a.Name, b.Name); n != 0 {
+				return n
+			}
+			return strings.Compare(a.ID, b.ID)
+		})
+		return out, nil
+
 	})
-	return out, nil
 }
 
 type syntheticOffer struct {

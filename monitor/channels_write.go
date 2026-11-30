@@ -131,74 +131,75 @@ type CreateChannelOutput struct {
 // CreateChannel validates a supplied OTP and creates a notification channel.
 // After an uncertain result, read channels before deciding whether to create again.
 func (c *Client) CreateChannel(ctx context.Context, in *CreateChannelInput) (out *CreateChannelOutput, err error) {
-	const op = "monitor.CreateChannel"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if !channelValidTypes[in.Type] {
-		return nil, core.InvalidInput(op, "Type", "Email, Slack, SMS, Telegram, or Webhook")
-	}
-	if in.OTP != "" && in.OTPRef == "" {
-		return nil, fmt.Errorf("%w: %s: OTPRef is required when OTP is set", core.ErrInvalidInput, op)
-	}
-	if in.OTPRef != "" && in.OTP == "" {
-		return nil, fmt.Errorf("%w: %s: OTP is required when OTPRef is set", core.ErrInvalidInput, op)
-	}
-	if in.Type == ChannelTypeWebhook && (in.OTP != "" || in.OTPRef != "") {
-		return nil, fmt.Errorf("%w: %s: Type Webhook takes no OTPRef or OTP", core.ErrInvalidInput, op)
-	}
+	return core.Scoped(ctx, "monitor.CreateChannel", func(ctx context.Context) (out *CreateChannelOutput, err error) {
+		const op = "monitor.CreateChannel"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
+		}
+		if !channelValidTypes[in.Type] {
+			return nil, core.InvalidInput(op, "Type", "Email, Slack, SMS, Telegram, or Webhook")
+		}
+		if in.OTP != "" && in.OTPRef == "" {
+			return nil, fmt.Errorf("%w: %s: OTPRef is required when OTP is set", core.ErrInvalidInput, op)
+		}
+		if in.OTPRef != "" && in.OTP == "" {
+			return nil, fmt.Errorf("%w: %s: OTP is required when OTPRef is set", core.ErrInvalidInput, op)
+		}
+		if in.Type == ChannelTypeWebhook && (in.OTP != "" || in.OTPRef != "") {
+			return nil, fmt.Errorf("%w: %s: Type Webhook takes no OTPRef or OTP", core.ErrInvalidInput, op)
+		}
 
-	headerField := encodeChannelHeaders(in.Headers)
-	ctx, privacy := monitorPrivateContext(ctx, channelSecrets(in.Address, in.Headers, headerField, in.OTP, in.OTPRef)...)
-	defer func() { err = redactChannelSecrets(err, privacy.values) }()
-	otpCode := ""
-	if in.OTP != "" {
-		code, err := c.validateChannelOTP(ctx, op, in.Address, headerField, in.OTPRef, in.OTP)
+		headerField := encodeChannelHeaders(in.Headers)
+		ctx, privacy := monitorPrivateContext(ctx, channelSecrets(in.Address, in.Headers, headerField, in.OTP, in.OTPRef)...)
+		otpCode := ""
+		if in.OTP != "" {
+			code, err := c.validateChannelOTP(ctx, op, in.Address, headerField, in.OTPRef, in.OTP)
+			if err != nil {
+				return nil, err
+			}
+			if code == "" {
+				return nil, fmt.Errorf("%w: %s: the otp for %s was wrong or expired", ErrOTPRejected, op, in.Type)
+			}
+			otpCode = code
+			privacy.add(code)
+		}
+
+		body := createChannelBody{
+			Name:    in.Name,
+			Type:    in.Type,
+			Address: in.Address,
+			Header:  headerField,
+			OTPCode: otpCode,
+		}
+		var resp createChannelResponse
+		req := transport.Request{
+			Operation: op,
+			Method:    http.MethodPost,
+			URL:       c.notificationRoute([]string{"notification"}, nil),
+			Body:      body,
+			OK:        []int{200},
+		}
+		status, err := c.c.DoJSONStatus(ctx, req, &resp)
 		if err != nil {
 			return nil, err
 		}
-		if code == "" {
-			return nil, fmt.Errorf("%w: %s: the otp for %s was wrong or expired", ErrOTPRejected, op, in.Type)
+		if resp.ID == "" {
+			return nil, &core.APIError{Operation: op, StatusCode: status, Message: "create response had no id"}
 		}
-		otpCode = code
-		privacy.add(code)
-	}
-
-	body := createChannelBody{
-		Name:    in.Name,
-		Type:    in.Type,
-		Address: in.Address,
-		Header:  headerField,
-		OTPCode: otpCode,
-	}
-	var resp createChannelResponse
-	req := transport.Request{
-		Operation: op,
-		Method:    http.MethodPost,
-		URL:       c.notificationRoute([]string{"notification"}, nil),
-		Body:      body,
-		OK:        []int{200},
-	}
-	status, err := c.c.DoJSONStatus(ctx, req, &resp)
-	if err != nil {
-		return nil, err
-	}
-	if resp.ID == "" {
-		return nil, &core.APIError{Operation: op, StatusCode: status, Message: "create response had no id"}
-	}
-	channel := Channel{
-		ID:          resp.ID,
-		Name:        resp.Name,
-		Address:     resp.Address,
-		Type:        in.Type,
-		Headers:     decodeChannelHeaders(resp.Header),
-		rawHeader:   resp.Header,
-		CreatedDate: resp.CreatedDate,
-	}
-	if err := privacy.channel(op, status, channel); err != nil {
-		return nil, err
-	}
-	return &CreateChannelOutput{Channel: channel}, nil
+		channel := Channel{
+			ID:          resp.ID,
+			Name:        resp.Name,
+			Address:     resp.Address,
+			Type:        in.Type,
+			Headers:     decodeChannelHeaders(resp.Header),
+			rawHeader:   resp.Header,
+			CreatedDate: resp.CreatedDate,
+		}
+		if err := privacy.channel(op, status, channel); err != nil {
+			return nil, err
+		}
+		return &CreateChannelOutput{Channel: channel}, nil
+	})
 }
 
 // updateChannelBody is UpdateChannel's request body: the same shape as
@@ -255,124 +256,125 @@ type UpdateChannelOutput struct {
 // UpdateChannel reads the channel and merges set fields into its full body.
 // A PUT carrying an OTP code is sent once. Confirm uncertain writes with reads.
 func (c *Client) UpdateChannel(ctx context.Context, in *UpdateChannelInput) (out *UpdateChannelOutput, err error) {
-	const op = "monitor.UpdateChannel"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if err := core.CheckPathID(op, "ChannelID", in.ChannelID); err != nil {
-		return nil, err
-	}
-	if in.Name == nil && in.Address == nil && in.Headers == nil {
-		return nil, fmt.Errorf("%w: %s requires at least one field to change", core.ErrInvalidInput, op)
-	}
-	if in.OTP != "" && in.OTPRef == "" {
-		return nil, fmt.Errorf("%w: %s: OTPRef is required when OTP is set", core.ErrInvalidInput, op)
-	}
-	if in.OTPRef != "" && in.OTP == "" {
-		return nil, fmt.Errorf("%w: %s: OTP is required when OTPRef is set", core.ErrInvalidInput, op)
-	}
-
-	var inputAddress string
-	var inputHeaders []ChannelHeader
-	if in.Address != nil {
-		inputAddress = *in.Address
-	}
-	if in.Headers != nil {
-		inputHeaders = *in.Headers
-	}
-	ctx, privacy := monitorPrivateContext(ctx, channelSecrets(inputAddress, inputHeaders, encodeChannelHeaders(inputHeaders), in.OTP, in.OTPRef)...)
-	defer func() { err = redactChannelSecrets(err, privacy.values) }()
-	current, err := c.GetChannel(ctx, &GetChannelInput{ChannelID: in.ChannelID})
-	if err != nil {
-		return nil, err
-	}
-	ch := current.Channel
-	privacy.add(channelSecrets(ch.Address, ch.Headers, ch.rawHeader, "", "")...)
-	if err := privacy.channel(op, http.StatusOK, ch); err != nil {
-		return nil, err
-	}
-	// The type is only known once the read above returns, so the Webhook
-	// check waits until here; it still runs before validateChannelOTP
-	// below, since Webhook needs no OTP and must never spend one.
-	if ch.Type == ChannelTypeWebhook && (in.OTP != "" || in.OTPRef != "") {
-		return nil, core.InvalidInput(op, "OTPRef and OTP", "empty values for a Webhook channel")
-	}
-
-	name := ch.Name
-	if in.Name != nil {
-		name = *in.Name
-	}
-	address := ch.Address
-	if in.Address != nil {
-		address = *in.Address
-	}
-
-	// headers is the Output's decoded value; headerField is the wire value
-	// the PUT actually sends. Left at ch.rawHeader when the caller leaves
-	// Headers nil, so a header string that does not decode is resent
-	// exactly as read instead of being re-encoded from ch.Headers (nil for
-	// an undecodable string) into "".
-	headers := ch.Headers
-	headerField := ch.rawHeader
-	if in.Headers != nil {
-		headers = *in.Headers
-		if len(headers) == 0 {
-			// Normalize a non-nil empty Headers to nil, the same "no
-			// headers" value decodeChannelHeaders produces for every
-			// Channel read, so the Output below matches a fresh
-			// GetChannel regardless of whether the caller passed nil or
-			// a non-nil empty slice.
-			headers = nil
+	return core.Scoped(ctx, "monitor.UpdateChannel", func(ctx context.Context) (out *UpdateChannelOutput, err error) {
+		const op = "monitor.UpdateChannel"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
 		}
-		headerField = encodeChannelHeaders(headers)
-	}
+		if err := core.CheckPathID(op, "ChannelID", in.ChannelID); err != nil {
+			return nil, err
+		}
+		if in.Name == nil && in.Address == nil && in.Headers == nil {
+			return nil, fmt.Errorf("%w: %s requires at least one field to change", core.ErrInvalidInput, op)
+		}
+		if in.OTP != "" && in.OTPRef == "" {
+			return nil, fmt.Errorf("%w: %s: OTPRef is required when OTP is set", core.ErrInvalidInput, op)
+		}
+		if in.OTPRef != "" && in.OTP == "" {
+			return nil, fmt.Errorf("%w: %s: OTP is required when OTPRef is set", core.ErrInvalidInput, op)
+		}
 
-	otpCode := ""
-	if in.OTP != "" {
-		code, err := c.validateChannelOTP(ctx, op, address, headerField, in.OTPRef, in.OTP)
+		var inputAddress string
+		var inputHeaders []ChannelHeader
+		if in.Address != nil {
+			inputAddress = *in.Address
+		}
+		if in.Headers != nil {
+			inputHeaders = *in.Headers
+		}
+		ctx, privacy := monitorPrivateContext(ctx, channelSecrets(inputAddress, inputHeaders, encodeChannelHeaders(inputHeaders), in.OTP, in.OTPRef)...)
+		current, err := c.GetChannel(ctx, &GetChannelInput{ChannelID: in.ChannelID})
 		if err != nil {
 			return nil, err
 		}
-		if code == "" {
-			return nil, fmt.Errorf("%w: %s: the otp for channel %s was wrong or expired", ErrOTPRejected, op, in.ChannelID)
+		ch := current.Channel
+		privacy.add(channelSecrets(ch.Address, ch.Headers, ch.rawHeader, "", "")...)
+		if err := privacy.channel(op, http.StatusOK, ch); err != nil {
+			return nil, err
 		}
-		otpCode = code
-		privacy.add(code)
-	}
+		// The type is only known once the read above returns, so the Webhook
+		// check waits until here; it still runs before validateChannelOTP
+		// below, since Webhook needs no OTP and must never spend one.
+		if ch.Type == ChannelTypeWebhook && (in.OTP != "" || in.OTPRef != "") {
+			return nil, core.InvalidInput(op, "OTPRef and OTP", "empty values for a Webhook channel")
+		}
 
-	req := transport.Request{
-		Operation: op,
-		Method:    http.MethodPut,
-		URL:       c.notificationRoute([]string{"notification"}, nil),
-		Body: updateChannelBody{
-			ID:      in.ChannelID,
-			Name:    name,
-			Type:    ch.Type,
-			Address: address,
-			Header:  headerField,
-			OTPCode: otpCode,
-		},
-		OK:   []int{200},
-		Once: otpCode != "",
-	}
-	if err := c.c.DoJSON(ctx, req, nil); err != nil {
-		return nil, err
-	}
+		name := ch.Name
+		if in.Name != nil {
+			name = *in.Name
+		}
+		address := ch.Address
+		if in.Address != nil {
+			address = *in.Address
+		}
 
-	channel := Channel{
-		ID:              in.ChannelID,
-		Name:            name,
-		Type:            ch.Type,
-		Address:         address,
-		Headers:         headers,
-		rawHeader:       headerField,
-		MetricMappingID: ch.MetricMappingID,
-		CreatedDate:     ch.CreatedDate,
-	}
-	if err := privacy.channel(op, http.StatusOK, channel); err != nil {
-		return nil, err
-	}
-	return &UpdateChannelOutput{Channel: channel}, nil
+		// headers is the Output's decoded value; headerField is the wire value
+		// the PUT actually sends. Left at ch.rawHeader when the caller leaves
+		// Headers nil, so a header string that does not decode is resent
+		// exactly as read instead of being re-encoded from ch.Headers (nil for
+		// an undecodable string) into "".
+		headers := ch.Headers
+		headerField := ch.rawHeader
+		if in.Headers != nil {
+			headers = *in.Headers
+			if len(headers) == 0 {
+				// Normalize a non-nil empty Headers to nil, the same "no
+				// headers" value decodeChannelHeaders produces for every
+				// Channel read, so the Output below matches a fresh
+				// GetChannel regardless of whether the caller passed nil or
+				// a non-nil empty slice.
+				headers = nil
+			}
+			headerField = encodeChannelHeaders(headers)
+		}
+
+		otpCode := ""
+		if in.OTP != "" {
+			code, err := c.validateChannelOTP(ctx, op, address, headerField, in.OTPRef, in.OTP)
+			if err != nil {
+				return nil, err
+			}
+			if code == "" {
+				return nil, fmt.Errorf("%w: %s: the otp for channel %s was wrong or expired", ErrOTPRejected, op, in.ChannelID)
+			}
+			otpCode = code
+			privacy.add(code)
+		}
+
+		req := transport.Request{
+			Operation: op,
+			Method:    http.MethodPut,
+			URL:       c.notificationRoute([]string{"notification"}, nil),
+			Body: updateChannelBody{
+				ID:      in.ChannelID,
+				Name:    name,
+				Type:    ch.Type,
+				Address: address,
+				Header:  headerField,
+				OTPCode: otpCode,
+			},
+			OK:   []int{200},
+			Once: otpCode != "",
+		}
+		if err := c.c.DoJSON(ctx, req, nil); err != nil {
+			return nil, err
+		}
+
+		channel := Channel{
+			ID:              in.ChannelID,
+			Name:            name,
+			Type:            ch.Type,
+			Address:         address,
+			Headers:         headers,
+			rawHeader:       headerField,
+			MetricMappingID: ch.MetricMappingID,
+			CreatedDate:     ch.CreatedDate,
+		}
+		if err := privacy.channel(op, http.StatusOK, channel); err != nil {
+			return nil, err
+		}
+		return &UpdateChannelOutput{Channel: channel}, nil
+	})
 }
 
 // DeleteChannelInput identifies the channel to delete.

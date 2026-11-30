@@ -105,50 +105,49 @@ type CreateSecurityGroupOutput struct {
 // reach ACTIVE; confirmed live, the group is ACTIVE at once, so this wait
 // settles on its first read. If the group reaches ERROR instead, or the
 // wait's bound runs out, or a read or a sleep in that wait fails, such as
-// from a canceled ctx, the returned error wraps ErrFailed or ErrNotSettled
-// and the Output still holds the group: the last one a read returned, or,
-// if none did, the group the create response itself carried. Either way
-// the Output is never nil and the caller keeps the new group's id.
+// from a canceled ctx, the returned error wraps ErrFailed or ErrNotSettled.
 func (c *Client) CreateSecurityGroup(ctx context.Context, in *CreateSecurityGroupInput) (*CreateSecurityGroupOutput, error) {
-	const op = "network.CreateSecurityGroup"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
+	return core.Scoped(ctx, "network.CreateSecurityGroup", func(ctx context.Context) (*CreateSecurityGroupOutput, error) {
+		const op = "network.CreateSecurityGroup"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
+		}
 
-	projectID, err := c.c.RequireProjectID(ctx)
-	if err != nil {
-		return nil, err
-	}
+		projectID, err := c.c.RequireProjectID(ctx)
+		if err != nil {
+			return nil, err
+		}
 
-	var resp createSecurityGroupResponse
-	req := transport.Request{
-		Operation: op,
-		Method:    http.MethodPost,
-		URL:       c.networkURL([]string{projectID, "secgroups"}, nil),
-		Body:      securityGroupWriteBody{Name: in.Name, Description: in.Description},
-		OK:        []int{201},
-	}
-	status, err := c.c.DoJSONStatus(ctx, req, &resp)
-	if err != nil {
-		return nil, wrapAmbiguousSecurityGroupCreateErr(op, err)
-	}
-	if resp.Data.UUID == "" {
-		return nil, &core.APIError{Operation: op, StatusCode: status,
-			Message: "create response had no id; the group may exist, list security groups and match the name exactly before creating it again"}
-	}
-	group := SecurityGroup{ID: resp.Data.UUID, Name: resp.Data.SecgroupName, Description: in.Description}
-	if in.NoWait {
-		return &CreateSecurityGroupOutput{SecurityGroup: group}, nil
-	}
+		var resp createSecurityGroupResponse
+		req := transport.Request{
+			Operation: op,
+			Method:    http.MethodPost,
+			URL:       c.networkURL([]string{projectID, "secgroups"}, nil),
+			Body:      securityGroupWriteBody{Name: in.Name, Description: in.Description},
+			OK:        []int{201},
+		}
+		status, err := c.c.DoJSONStatus(ctx, req, &resp)
+		if err != nil {
+			return nil, wrapAmbiguousSecurityGroupCreateErr(op, err)
+		}
+		if resp.Data.UUID == "" {
+			return nil, &core.APIError{Operation: op, StatusCode: status,
+				Message: "create response had no id; the group may exist, list security groups and match the name exactly before creating it again"}
+		}
+		group := SecurityGroup{ID: resp.Data.UUID, Name: resp.Data.SecgroupName, Description: in.Description}
+		if in.NoWait {
+			return &CreateSecurityGroupOutput{SecurityGroup: group}, nil
+		}
 
-	settled, waitErr := c.waitSecurityGroupActive(ctx, op, resp.Data.UUID)
-	if settled == nil {
-		// The create already succeeded; no read after it ever came back, so
-		// fall back to the create response itself, which at least carries
-		// the new group's id, rather than losing it to a nil Output.
-		settled = &group
-	}
-	return &CreateSecurityGroupOutput{SecurityGroup: *settled}, waitErr
+		settled, waitErr := c.waitSecurityGroupActive(ctx, op, resp.Data.UUID)
+		if settled == nil {
+			// The create already succeeded; no read after it ever came back, so
+			// fall back to the create response itself, which at least carries
+			// the new group's id, rather than losing it to a nil Output.
+			settled = &group
+		}
+		return &CreateSecurityGroupOutput{SecurityGroup: *settled}, waitErr
+	})
 }
 
 // wrapAmbiguousSecurityGroupCreateErr wraps err, from the create POST op
@@ -201,59 +200,61 @@ type UpdateSecurityGroupOutput struct {
 // error wraps ErrNotSettled and the Output falls back to the fields the PUT
 // itself sent.
 func (c *Client) UpdateSecurityGroup(ctx context.Context, in *UpdateSecurityGroupInput) (*UpdateSecurityGroupOutput, error) {
-	const op = "network.UpdateSecurityGroup"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if err := core.CheckPathID(op, "SecurityGroupID", in.SecurityGroupID); err != nil {
-		return nil, err
-	}
-	if in.Name == nil && in.Description == nil {
-		return nil, fmt.Errorf("%w: %s requires at least one field to change", core.ErrInvalidInput, op)
-	}
+	return core.Scoped(ctx, "network.UpdateSecurityGroup", func(ctx context.Context) (*UpdateSecurityGroupOutput, error) {
+		const op = "network.UpdateSecurityGroup"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
+		}
+		if err := core.CheckPathID(op, "SecurityGroupID", in.SecurityGroupID); err != nil {
+			return nil, err
+		}
+		if in.Name == nil && in.Description == nil {
+			return nil, fmt.Errorf("%w: %s requires at least one field to change", core.ErrInvalidInput, op)
+		}
 
-	current, err := c.GetSecurityGroup(ctx, &GetSecurityGroupInput{SecurityGroupID: in.SecurityGroupID})
-	if err != nil {
-		return nil, err
-	}
-	if current.SecurityGroup.System || current.SecurityGroup.IsSystem {
-		return nil, fmt.Errorf("%w: %s: security group %s is a system group", ErrSystemGroup, op, in.SecurityGroupID)
-	}
+		current, err := c.GetSecurityGroup(ctx, &GetSecurityGroupInput{SecurityGroupID: in.SecurityGroupID})
+		if err != nil {
+			return nil, err
+		}
+		if current.SecurityGroup.System || current.SecurityGroup.IsSystem {
+			return nil, fmt.Errorf("%w: %s: security group %s is a system group", ErrSystemGroup, op, in.SecurityGroupID)
+		}
 
-	name := current.SecurityGroup.Name
-	if in.Name != nil {
-		name = *in.Name
-	}
-	description := current.SecurityGroup.Description
-	if in.Description != nil {
-		description = *in.Description
-	}
+		name := current.SecurityGroup.Name
+		if in.Name != nil {
+			name = *in.Name
+		}
+		description := current.SecurityGroup.Description
+		if in.Description != nil {
+			description = *in.Description
+		}
 
-	projectID, err := c.c.RequireProjectID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	req := transport.Request{
-		Operation: op,
-		Method:    http.MethodPut,
-		URL:       c.networkURL([]string{projectID, "secgroups", in.SecurityGroupID}, nil),
-		Body:      securityGroupWriteBody{Name: name, Description: description},
-		OK:        []int{200},
-	}
-	if err := c.c.DoJSON(ctx, req, nil); err != nil {
-		return nil, err
-	}
+		projectID, err := c.c.RequireProjectID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		req := transport.Request{
+			Operation: op,
+			Method:    http.MethodPut,
+			URL:       c.networkURL([]string{projectID, "secgroups", in.SecurityGroupID}, nil),
+			Body:      securityGroupWriteBody{Name: name, Description: description},
+			OK:        []int{200},
+		}
+		if err := c.c.DoJSON(ctx, req, nil); err != nil {
+			return nil, err
+		}
 
-	// The PUT above already succeeded, so from here on every error means
-	// the write may have landed and must not be sent again; fallback is
-	// what the caller falls back to when the confirm read below fails,
-	// built from the fields the PUT itself sent.
-	fallback := SecurityGroup{ID: in.SecurityGroupID, Name: name, Description: description}
-	updated, err := c.GetSecurityGroup(ctx, &GetSecurityGroupInput{SecurityGroupID: in.SecurityGroupID})
-	if err != nil {
-		return &UpdateSecurityGroupOutput{SecurityGroup: fallback}, fmt.Errorf("%w: %s: security group %s: %w", ErrNotSettled, op, in.SecurityGroupID, err)
-	}
-	return &UpdateSecurityGroupOutput{SecurityGroup: updated.SecurityGroup}, nil
+		// The PUT above already succeeded, so from here on every error means
+		// the write may have landed and must not be sent again; fallback is
+		// what the caller falls back to when the confirm read below fails,
+		// built from the fields the PUT itself sent.
+		fallback := SecurityGroup{ID: in.SecurityGroupID, Name: name, Description: description}
+		updated, err := c.GetSecurityGroup(ctx, &GetSecurityGroupInput{SecurityGroupID: in.SecurityGroupID})
+		if err != nil {
+			return &UpdateSecurityGroupOutput{SecurityGroup: fallback}, fmt.Errorf("%w: %s: security group %s: %w", ErrNotSettled, op, in.SecurityGroupID, err)
+		}
+		return &UpdateSecurityGroupOutput{SecurityGroup: updated.SecurityGroup}, nil
+	})
 }
 
 // DeleteSecurityGroupInput identifies the group to delete.
@@ -280,43 +281,45 @@ type DeleteSecurityGroupOutput struct{}
 // normal retries; a retry that finds the group already gone returns
 // NotFound.
 func (c *Client) DeleteSecurityGroup(ctx context.Context, in *DeleteSecurityGroupInput) (*DeleteSecurityGroupOutput, error) {
-	const op = "network.DeleteSecurityGroup"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if err := core.CheckPathID(op, "SecurityGroupID", in.SecurityGroupID); err != nil {
-		return nil, err
-	}
+	return core.Scoped(ctx, "network.DeleteSecurityGroup", func(ctx context.Context) (*DeleteSecurityGroupOutput, error) {
+		const op = "network.DeleteSecurityGroup"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
+		}
+		if err := core.CheckPathID(op, "SecurityGroupID", in.SecurityGroupID); err != nil {
+			return nil, err
+		}
 
-	group, err := c.GetSecurityGroup(ctx, &GetSecurityGroupInput{SecurityGroupID: in.SecurityGroupID})
-	if err != nil {
-		return nil, err
-	}
-	if group.SecurityGroup.System || group.SecurityGroup.IsSystem {
-		return nil, fmt.Errorf("%w: %s: security group %s is a system group", ErrSystemGroup, op, in.SecurityGroupID)
-	}
-	servers, err := c.ListServersBySecurityGroup(ctx, &ListServersBySecurityGroupInput{SecurityGroupID: in.SecurityGroupID})
-	if err != nil {
-		return nil, err
-	}
-	if len(servers.Items) > 0 {
-		return nil, fmt.Errorf("%w: %s: security group %s has %d server(s) attached", ErrSecurityGroupInUse, op, in.SecurityGroupID, len(servers.Items))
-	}
+		group, err := c.GetSecurityGroup(ctx, &GetSecurityGroupInput{SecurityGroupID: in.SecurityGroupID})
+		if err != nil {
+			return nil, err
+		}
+		if group.SecurityGroup.System || group.SecurityGroup.IsSystem {
+			return nil, fmt.Errorf("%w: %s: security group %s is a system group", ErrSystemGroup, op, in.SecurityGroupID)
+		}
+		servers, err := c.ListServersBySecurityGroup(ctx, &ListServersBySecurityGroupInput{SecurityGroupID: in.SecurityGroupID})
+		if err != nil {
+			return nil, err
+		}
+		if len(servers.Items) > 0 {
+			return nil, fmt.Errorf("%w: %s: security group %s has %d server(s) attached", ErrSecurityGroupInUse, op, in.SecurityGroupID, len(servers.Items))
+		}
 
-	projectID, err := c.c.RequireProjectID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	req := transport.Request{
-		Operation: op,
-		Method:    http.MethodDelete,
-		URL:       c.networkURL([]string{projectID, "secgroups", in.SecurityGroupID}, nil),
-		OK:        []int{204},
-	}
-	if err := c.c.DoJSON(ctx, req, nil); err != nil {
-		return nil, wrapSecurityGroupInUse(err)
-	}
-	return &DeleteSecurityGroupOutput{}, nil
+		projectID, err := c.c.RequireProjectID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		req := transport.Request{
+			Operation: op,
+			Method:    http.MethodDelete,
+			URL:       c.networkURL([]string{projectID, "secgroups", in.SecurityGroupID}, nil),
+			OK:        []int{204},
+		}
+		if err := c.c.DoJSON(ctx, req, nil); err != nil {
+			return nil, wrapSecurityGroupInUse(err)
+		}
+		return &DeleteSecurityGroupOutput{}, nil
+	})
 }
 
 // wrapSecurityGroupInUse rewraps err with ErrSecurityGroupInUse when it is

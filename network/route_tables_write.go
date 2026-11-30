@@ -79,32 +79,35 @@ type GetRouteTableOutput struct {
 // a deleted route table's get returns 404, which the shared transport maps
 // to core.ErrNotFound; GetRouteTable adds no further handling for that.
 func (c *Client) GetRouteTable(ctx context.Context, in *GetRouteTableInput) (*GetRouteTableOutput, error) {
-	const op = "network.GetRouteTable"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if err := core.CheckPathID(op, "RouteTableID", in.RouteTableID); err != nil {
-		return nil, err
-	}
-	projectID, err := c.c.RequireProjectID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var resp struct {
-		Data RouteTable `json:"data"`
-	}
-	if err := c.readNetworkEvidence(ctx, transport.Request{
-		Operation: op,
-		Method:    http.MethodGet,
-		URL:       c.networkURL([]string{projectID, "route-table", in.RouteTableID}, nil),
-		OK:        []int{200},
-	}, &resp, "uuid", "status", "routes"); err != nil {
-		return nil, err
-	}
-	if resp.Data.UUID != in.RouteTableID || resp.Data.Status == "" {
-		return nil, invalidInventory(op)
-	}
-	return &GetRouteTableOutput{RouteTable: resp.Data}, nil
+	return core.Scoped(ctx, "network.GetRouteTable", func(ctx context.Context) (*GetRouteTableOutput, error) {
+		const op = "network.GetRouteTable"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
+		}
+		if err := core.CheckPathID(op, "RouteTableID", in.RouteTableID); err != nil {
+			return nil, err
+		}
+		projectID, err := c.c.RequireProjectID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		var resp struct {
+			Data RouteTable `json:"data"`
+		}
+		if err := c.readNetworkEvidence(ctx, transport.Request{
+			Operation: op,
+			Method:    http.MethodGet,
+			URL:       c.networkURL([]string{projectID, "route-table", in.RouteTableID}, nil),
+			OK:        []int{200},
+		}, &resp, "uuid", "status", "routes"); err != nil {
+			return nil, err
+		}
+		if resp.Data.UUID != in.RouteTableID || resp.Data.Status == "" {
+			return nil, invalidInventory(op)
+		}
+		return &GetRouteTableOutput{RouteTable: resp.Data}, nil
+
+	})
 }
 
 // createRouteTableBody is CreateRouteTable's request body. The API also
@@ -156,45 +159,47 @@ type CreateRouteTableOutput struct {
 // ErrNotSettled and the Output still holds the table: the last one a read
 // returned, or, if none did, the table the create response itself named.
 func (c *Client) CreateRouteTable(ctx context.Context, in *CreateRouteTableInput) (*CreateRouteTableOutput, error) {
-	const op = "network.CreateRouteTable"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
+	return core.Scoped(ctx, "network.CreateRouteTable", func(ctx context.Context) (*CreateRouteTableOutput, error) {
+		const op = "network.CreateRouteTable"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
+		}
 
-	projectID, err := c.c.RequireProjectID(ctx)
-	if err != nil {
-		return nil, err
-	}
+		projectID, err := c.c.RequireProjectID(ctx)
+		if err != nil {
+			return nil, err
+		}
 
-	var resp createRouteTableResponse
-	req := transport.Request{
-		Operation: op,
-		Method:    http.MethodPost,
-		URL:       c.networkURL([]string{projectID, "route-table"}, nil),
-		Body:      createRouteTableBody{Name: in.Name, NetworkID: in.VPCID},
-		OK:        []int{202},
-	}
-	status, err := c.c.DoJSONStatus(ctx, req, &resp)
-	if err != nil {
-		return nil, wrapAmbiguousRouteTableCreateErr(op, err)
-	}
-	if resp.UUID == "" {
-		return nil, &core.APIError{Operation: op, StatusCode: status,
-			Message: "create response had no id; the table may exist, list route tables and match the name exactly before creating it again"}
-	}
-	table := RouteTable{UUID: resp.UUID, Name: in.Name, NetworkID: in.VPCID}
-	if in.NoWait {
-		return &CreateRouteTableOutput{RouteTable: table}, nil
-	}
+		var resp createRouteTableResponse
+		req := transport.Request{
+			Operation: op,
+			Method:    http.MethodPost,
+			URL:       c.networkURL([]string{projectID, "route-table"}, nil),
+			Body:      createRouteTableBody{Name: in.Name, NetworkID: in.VPCID},
+			OK:        []int{202},
+		}
+		status, err := c.c.DoJSONStatus(ctx, req, &resp)
+		if err != nil {
+			return nil, wrapAmbiguousRouteTableCreateErr(op, err)
+		}
+		if resp.UUID == "" {
+			return nil, &core.APIError{Operation: op, StatusCode: status,
+				Message: "create response had no id; the table may exist, list route tables and match the name exactly before creating it again"}
+		}
+		table := RouteTable{UUID: resp.UUID, Name: in.Name, NetworkID: in.VPCID}
+		if in.NoWait {
+			return &CreateRouteTableOutput{RouteTable: table}, nil
+		}
 
-	settled, waitErr := c.waitRouteTableActive(ctx, op, resp.UUID)
-	if settled == nil {
-		// The create already succeeded; no read after it ever came back, so
-		// fall back to the create response itself, which at least carries
-		// the new table's id, rather than losing it to a nil Output.
-		settled = &table
-	}
-	return &CreateRouteTableOutput{RouteTable: *settled}, waitErr
+		settled, waitErr := c.waitRouteTableActive(ctx, op, resp.UUID)
+		if settled == nil {
+			// The create already succeeded; no read after it ever came back, so
+			// fall back to the create response itself, which at least carries
+			// the new table's id, rather than losing it to a nil Output.
+			settled = &table
+		}
+		return &CreateRouteTableOutput{RouteTable: *settled}, waitErr
+	})
 }
 
 // wrapAmbiguousRouteTableCreateErr wraps err, from the create POST op just
@@ -248,60 +253,62 @@ type DeleteRouteTableOutput struct{}
 // does a repeat call to DeleteRouteTable itself, since its own guard reads
 // run first.
 func (c *Client) DeleteRouteTable(ctx context.Context, in *DeleteRouteTableInput) (*DeleteRouteTableOutput, error) {
-	const op = "network.DeleteRouteTable"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if err := core.CheckPathID(op, "RouteTableID", in.RouteTableID); err != nil {
-		return nil, err
-	}
-
-	table, err := c.GetRouteTable(ctx, &GetRouteTableInput{RouteTableID: in.RouteTableID})
-	if err != nil {
-		return nil, err
-	}
-	vpc, err := c.GetVPC(ctx, &GetVPCInput{VPCID: table.RouteTable.NetworkID})
-	if err != nil {
-		return nil, err
-	}
-	subnets, err := c.ListSubnetsByVPC(ctx, &ListSubnetsByVPCInput{VPCID: table.RouteTable.NetworkID})
-	if err != nil {
-		return nil, err
-	}
-	var reliesOnMain bool
-	for _, subnet := range subnets.Items {
-		if subnet.RouteTableID == in.RouteTableID {
-			return nil, fmt.Errorf("%w: %s: route table %s is named by a subnet of its VPC", ErrInUse, op, in.RouteTableID)
+	return core.Scoped(ctx, "network.DeleteRouteTable", func(ctx context.Context) (*DeleteRouteTableOutput, error) {
+		const op = "network.DeleteRouteTable"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
 		}
-		if subnet.RouteTableID == "" {
-			reliesOnMain = true
+		if err := core.CheckPathID(op, "RouteTableID", in.RouteTableID); err != nil {
+			return nil, err
 		}
-	}
-	if vpc.VPC.RouteTableID == in.RouteTableID && reliesOnMain {
-		return nil, fmt.Errorf("%w: %s: route table %s is the VPC's main route table and a subnet names no route table, so it relies on this one",
-			ErrDefaultResource, op, in.RouteTableID)
-	}
 
-	projectID, err := c.c.RequireProjectID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	req := transport.Request{
-		Operation: op,
-		Method:    http.MethodDelete,
-		URL:       c.networkURL([]string{projectID, "route-table", in.RouteTableID}, nil),
-		OK:        []int{202},
-	}
-	if err := c.c.DoJSON(ctx, req, nil); err != nil {
-		return nil, err
-	}
-	if in.NoWait {
+		table, err := c.GetRouteTable(ctx, &GetRouteTableInput{RouteTableID: in.RouteTableID})
+		if err != nil {
+			return nil, err
+		}
+		vpc, err := c.GetVPC(ctx, &GetVPCInput{VPCID: table.RouteTable.NetworkID})
+		if err != nil {
+			return nil, err
+		}
+		subnets, err := c.ListSubnetsByVPC(ctx, &ListSubnetsByVPCInput{VPCID: table.RouteTable.NetworkID})
+		if err != nil {
+			return nil, err
+		}
+		var reliesOnMain bool
+		for _, subnet := range subnets.Items {
+			if subnet.RouteTableID == in.RouteTableID {
+				return nil, fmt.Errorf("%w: %s: route table %s is named by a subnet of its VPC", ErrInUse, op, in.RouteTableID)
+			}
+			if subnet.RouteTableID == "" {
+				reliesOnMain = true
+			}
+		}
+		if vpc.VPC.RouteTableID == in.RouteTableID && reliesOnMain {
+			return nil, fmt.Errorf("%w: %s: route table %s is the VPC's main route table and a subnet names no route table, so it relies on this one",
+				ErrDefaultResource, op, in.RouteTableID)
+		}
+
+		projectID, err := c.c.RequireProjectID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		req := transport.Request{
+			Operation: op,
+			Method:    http.MethodDelete,
+			URL:       c.networkURL([]string{projectID, "route-table", in.RouteTableID}, nil),
+			OK:        []int{202},
+		}
+		if err := c.c.DoJSON(ctx, req, nil); err != nil {
+			return nil, err
+		}
+		if in.NoWait {
+			return &DeleteRouteTableOutput{}, nil
+		}
+		if err := c.waitRouteTableDeleted(ctx, op, in.RouteTableID); err != nil {
+			return &DeleteRouteTableOutput{}, err
+		}
 		return &DeleteRouteTableOutput{}, nil
-	}
-	if err := c.waitRouteTableDeleted(ctx, op, in.RouteTableID); err != nil {
-		return &DeleteRouteTableOutput{}, err
-	}
-	return &DeleteRouteTableOutput{}, nil
+	})
 }
 
 // waitRouteTableActive is CreateRouteTable's post-create wait unless NoWait

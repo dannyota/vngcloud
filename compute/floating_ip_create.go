@@ -11,6 +11,7 @@ import (
 
 	"danny.vn/vngcloud/internal/core"
 	"danny.vn/vngcloud/internal/floatingip"
+	"danny.vn/vngcloud/internal/transport"
 	"danny.vn/vngcloud/pricing"
 )
 
@@ -71,8 +72,7 @@ func floatingAddressSettled(server *Server) bool {
 }
 
 func (c *Client) waitFloatingAddress(ctx context.Context, op, id string, initial *Server) (result *Server, resultErr error) {
-	ctx, scope := serverOperationContext(ctx)
-	defer finishServerOperation(scope, op, &result, &resultErr)
+	ctx, _ = serverOperationContext(ctx)
 	if initial == nil || initial.UUID != id {
 		return &Server{UUID: id}, fmt.Errorf("%w: %w", ErrNotSettled, invalidServerResponse(op, 0, nil))
 	}
@@ -109,14 +109,10 @@ func watchFloatingQuote(ctx context.Context, scope *serverResponseScope, quote *
 	if err != nil || scope.unsafe(raw) {
 		return ctx, invalidServerResponse("compute.CreateServer", 0, err)
 	}
-	return floatingip.WithObserver(ctx, func(value string) ([]string, error) {
-		values, err := scope.observe(value)
-		if err != nil {
-			return nil, err
-		}
+	return transport.WithCredentialScreen(ctx, func(values []string) error {
 		if floatingip.Reflects(raw, values) {
-			return nil, invalidServerResponse("compute.CreateServer", 0, nil)
+			return invalidServerResponse("compute.CreateServer", 0, nil)
 		}
-		return values, nil
+		return nil
 	}), nil
 }

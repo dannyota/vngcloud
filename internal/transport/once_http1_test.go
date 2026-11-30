@@ -163,3 +163,53 @@ func TestOnceHTTP1NoReplayAfterZeroByteWrite(t *testing.T) {
 		}
 	}
 }
+
+func TestCredentialScreenHTTP1DoesNotReplay(t *testing.T) {
+	var received, screens atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		if r.URL.Path == "/warmup" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if received.Add(1) == 1 {
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			_ = conn.Close()
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	hc := server.Client()
+	defer hc.CloseIdleConnections()
+	c := New(Config{HTTPClient: hc})
+	if _, _, _, err := c.DoRaw(context.Background(), Request{URL: server.URL + "/warmup"}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := WithCredentialScreen(context.Background(), func([]string) error { screens.Add(1); return nil })
+	_, _, _, err := c.DoRaw(ctx, Request{URL: server.URL, Method: http.MethodGet})
+	if err == nil || received.Load() != 1 || screens.Load() != 1 {
+		t.Fatalf("err=%v received=%d screens=%d", err, received.Load(), screens.Load())
+	}
+}
+
+func TestCredentialScreenRunsOnSDKRetry(t *testing.T) {
+	var received, screens atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if received.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer server.Close()
+	c := New(Config{HTTPClient: server.Client(), RetryCount: 1, RetryInterval: time.Nanosecond})
+	ctx := WithCredentialScreen(context.Background(), func([]string) error { screens.Add(1); return nil })
+	if err := c.DoJSON(ctx, Request{URL: server.URL}, nil); err != nil || received.Load() != 2 || screens.Load() != 2 {
+		t.Fatalf("err=%v received=%d screens=%d", err, received.Load(), screens.Load())
+	}
+}

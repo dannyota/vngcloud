@@ -165,7 +165,7 @@ func (c *Client) quoteSyntheticMutation(ctx context.Context, op string, t synthe
 	if !c.syntheticDecisionIDsSafe(credentials, t.quota.ID, t.quota.PackageID, t.detail.classID) {
 		return nil, quotaResponseError(op)
 	}
-	raw, _, err := c.quotaRequest(ctx, transport.Request{Operation: op, Method: http.MethodPost, URL: c.billingRoute("v2", []string{"synthetic", "prices", "created-price"}), Body: t.quoteBody(), Idempotent: true, OK: []int{200}}, credentials)
+	raw, _, err := c.quotaRequest(ctx, transport.Request{Operation: op, Method: http.MethodPost, URL: c.billingRoute("v2", []string{"synthetic", "prices", "created-price"}), Body: t.quoteBody(), Idempotent: true, SideEffectFree: true, OK: []int{200}}, credentials)
 	if err != nil {
 		return nil, err
 	}
@@ -185,37 +185,40 @@ func (c *Client) quoteSyntheticMutation(ctx context.Context, op string, t synthe
 
 // QuoteRenewSyntheticQuota estimates the same frozen one-month terms as renewal.
 // Write-only budget, wait, and day controls do not affect this read.
-func (c *Client) QuoteRenewSyntheticQuota(ctx context.Context, in *RenewSyntheticQuotaInput) (*QuoteRenewSyntheticQuotaOutput, error) {
-	const op = "monitor.QuoteRenewSyntheticQuota"
-	input := RenewSyntheticQuotaInput{}
-	if in != nil {
-		input = *in
-	}
-	args := syntheticMutationInput{op: op, expectedEnd: input.ExpectedEndTime}
-	expiry, err := validateSyntheticMutation(args, false)
-	if err != nil {
-		return nil, err
-	}
-	var credentials monitorReadCredentials
-	terms, err := c.syntheticTerms(ctx, args, &credentials)
-	if err != nil {
-		return nil, err
-	}
-	if err = c.syntheticEligible(args, terms, expiry); err != nil {
-		return nil, err
-	}
-	resolved, err := c.resolveSyntheticTerms(ctx, op, terms.detail.classID, terms.quota.PackageID, terms.detail.API, &credentials)
-	if err != nil {
-		return nil, err
-	}
-	if resolved.option.Location != terms.detail.Location {
-		return nil, lifecycleUnsupported(op, "synthetic location")
-	}
-	quote, err := c.quoteSyntheticMutation(ctx, op, terms, resolved.listPrice, &credentials)
-	if err == nil && quote.GuardPrice != 0 {
-		return nil, lifecycleUnsupported(op, "paid synthetic quota")
-	}
-	return quote, err
+func (c *Client) QuoteRenewSyntheticQuota(ctx context.Context, in *RenewSyntheticQuotaInput) (finalOut *QuoteRenewSyntheticQuotaOutput, finalErr error) {
+	return core.Scoped(ctx, "monitor.QuoteRenewSyntheticQuota", func(ctx context.Context) (finalOut *QuoteRenewSyntheticQuotaOutput, finalErr error) {
+		const op = "monitor.QuoteRenewSyntheticQuota"
+		input := RenewSyntheticQuotaInput{}
+		if in != nil {
+			input = *in
+		}
+		args := syntheticMutationInput{op: op, expectedEnd: input.ExpectedEndTime}
+		expiry, err := validateSyntheticMutation(args, false)
+		if err != nil {
+			return nil, err
+		}
+		var credentials monitorReadCredentials
+		terms, err := c.syntheticTerms(ctx, args, &credentials)
+		if err != nil {
+			return nil, err
+		}
+		if err = c.syntheticEligible(args, terms, expiry); err != nil {
+			return nil, err
+		}
+		resolved, err := c.resolveSyntheticTerms(ctx, op, terms.detail.classID, terms.quota.PackageID, terms.detail.API, &credentials)
+		if err != nil {
+			return nil, err
+		}
+		if resolved.option.Location != terms.detail.Location {
+			return nil, lifecycleUnsupported(op, "synthetic location")
+		}
+		quote, err := c.quoteSyntheticMutation(ctx, op, terms, resolved.listPrice, &credentials)
+		if err == nil && quote.GuardPrice != 0 {
+			return nil, lifecycleUnsupported(op, "paid synthetic quota")
+		}
+		return quote, err
+
+	})
 }
 
 // RenewSyntheticQuota extends an ACTIVE free quota. A not-due result sends
@@ -227,7 +230,7 @@ func (c *Client) RenewSyntheticQuota(ctx context.Context, in *RenewSyntheticQuot
 		input = *in
 	}
 	result, err := c.runSyntheticMutation(ctx, syntheticMutationInput{op: op, expectedEnd: input.ExpectedEndTime, maxPrice: input.MaxPrice, maxDays: input.MaxDaysLeft, noWait: input.NoWait})
-	return &RenewQuotaOutput{QuotaMutationOutcome: result.outcome, PreviousEndTime: result.previous, Quota: result.quota, OrderID: result.orderID, PaymentPending: result.paymentPending, Renewed: result.confirmed}, err
+	return quotaPublicOutput(&RenewQuotaOutput{QuotaMutationOutcome: result.outcome, PreviousEndTime: result.previous, Quota: result.quota, OrderID: result.orderID, PaymentPending: result.paymentPending, Renewed: result.confirmed}, err)
 }
 
 func syntheticRetainedResult(a *quotaAttempt) syntheticMutationResult {
@@ -250,14 +253,17 @@ func syntheticGuardMismatch(in syntheticMutationInput, expiry time.Time, key quo
 func (c *Client) reconcileSyntheticMutation(ctx context.Context, in syntheticMutationInput, expiry time.Time, a *quotaAttempt) (syntheticMutationResult, error) {
 	result := syntheticRetainedResult(a)
 	resolution, err := c.waitQuotaAttempt(ctx, in.op, a.reconcile, quotaSettlementBound)
+	if a.scope != nil && quotaScopeExhausted(a.scope) {
+		return result, errors.Join(err, quotaBlockedError(in.op))
+	}
 	mismatch := syntheticGuardMismatch(in, expiry, a.key)
 	if err != nil || !resolution.confirmed {
 		if mismatch {
 			err = errors.Join(err, ErrQuotaChanged)
 		}
-		return result, quotaUnsettled(in.op, err)
+		return result, quotaPending(in.op, err)
 	}
-	c.clearQuotaAttempt("synthetic")
+	c.completeQuotaAttempt("synthetic")
 	if mismatch {
 		return syntheticInitialResult(in), fmt.Errorf("%s: %w", in.op, ErrQuotaChanged)
 	}
@@ -326,21 +332,36 @@ func decodeSyntheticMutation(op string, raw []byte) (quotaWriteResult, error) {
 func (c *Client) runSyntheticMutation(ctx context.Context, in syntheticMutationInput) (result syntheticMutationResult, err error) {
 	result = syntheticInitialResult(in)
 	status := 0
+	finalized := false
 	defer func() {
-		if err != nil && result.outcome.Sent == "no" {
-			if retained, key, observed, ok := c.syntheticEarlyEvidence(); ok {
-				result = retained
-				status = observed
-				if guarded, guardErr := validateSyntheticMutation(in, false); (in.ensure || guardErr == nil) && syntheticGuardMismatch(in, guarded, key) {
-					err = errors.Join(err, ErrQuotaChanged)
+		if !finalized {
+			c.finalizeQuota(nil, "synthetic", in.op, &err, quotaWriteResult{}, func(bool, []string) {
+				finalizeSyntheticOutcome(&result, &err, in.op, status, false)
+			}, func(a *quotaAttemptEvidence, blocked bool) {
+				if err == nil || result.outcome.Sent != "no" || a == nil {
+					return
 				}
-				err = quotaUnsettled(in.op, err)
-			}
+				sent := a.sent
+				if sent == "" {
+					sent = "unknown"
+				}
+				result = syntheticMutationResult{outcome: QuotaMutationOutcome{Sent: sent, Stage: "unconfirmed"}}
+				status = a.status
+				if blocked {
+					err = errors.Join(err, quotaBlockedError(in.op))
+				} else {
+					result.action = a.key.action
+					end := a.key.expectedEndTime
+					if _, timeErr := end.MarshalJSON(); timeErr == nil {
+						result.previous = &end
+					}
+					if guarded, guardErr := validateSyntheticMutation(in, false); (in.ensure || guardErr == nil) && syntheticGuardMismatch(in, guarded, a.key) {
+						err = errors.Join(err, ErrQuotaChanged)
+					}
+				}
+				err = quotaPending(in.op, err)
+			})
 		}
-		if result.outcome.Sent == "no" && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
-			err = syntheticNotSentError(err)
-		}
-		result.outcome.Error = quotaOutcomeError(in.op, err, status)
 	}()
 	var expiry time.Time
 	if in.ensure {
@@ -359,33 +380,35 @@ func (c *Client) runSyntheticMutation(ctx context.Context, in syntheticMutationI
 	}
 	defer c.quotaMu.release()
 	result, status, err = c.runSyntheticMutationLocked(ctx, in, expiry)
+	finalized = true
 	return result, err
 }
 
 // runSyntheticMutationLocked owns preparation, sending, and settlement under quotaMu.
 func (c *Client) runSyntheticMutationLocked(ctx context.Context, in syntheticMutationInput, expiry time.Time) (result syntheticMutationResult, status int, err error) {
 	result = syntheticInitialResult(in)
+	ctx, scope := c.quotaCredentialScope(ctx, "synthetic")
 	credentials := new(monitorReadCredentials)
+	var requestNotSent bool
+	var evidence quotaWriteResult
 	defer func() {
-		var api *core.APIError
-		if errors.As(err, &api) && api.Message == "quota credential safety limit exceeded" {
-			result.quota = nil
-			result.orderID = ""
-			if a := c.quotaAttempts["synthetic"]; a != nil {
-				a.result.orderID = ""
-				a.result.quota = nil
+		c.finalizeQuota(scope, "synthetic", in.op, &err, evidence, func(exhausted bool, values []string) {
+			if exhausted {
+				result = syntheticMutationResult{outcome: QuotaMutationOutcome{Sent: result.outcome.Sent, Stage: "unconfirmed"}}
 			}
-		}
-		scrub := quotaWriteResult{quota: result.quota, orderID: result.orderID}
-		c.scrubQuotaWriteResult(&scrub, *credentials)
-		result.orderID = scrub.orderID
-		if a := c.quotaAttempts["synthetic"]; a != nil {
-			c.scrubQuotaWriteResult(&a.result, *credentials)
-		}
+			scrub := quotaWriteResult{quota: result.quota, orderID: result.orderID}
+			c.scrubQuotaWriteResult(&scrub, values)
+			result.orderID = scrub.orderID
+			if a := c.quotaAttempts["synthetic"]; a != nil {
+				c.scrubQuotaWriteResult(&a.result, values)
+			}
+			finalizeSyntheticOutcome(&result, &err, in.op, status, requestNotSent)
+		})
 	}()
 	if a := c.quotaAttempts["synthetic"]; a != nil {
-		if a.credentials != nil {
-			credentials = a.credentials
+		if a.blocked || quotaScopeExhausted(scope) {
+			result.outcome = QuotaMutationOutcome{Sent: a.result.sent, Stage: "unconfirmed"}
+			return result, a.result.status, quotaBlockedError(in.op)
 		}
 		result, err = c.reconcileSyntheticMutation(ctx, in, expiry, a)
 		status = a.result.status
@@ -458,8 +481,13 @@ func (c *Client) runSyntheticMutationLocked(ctx context.Context, in syntheticMut
 		path = []string{"trash", "synthetic", "quota"}
 	}
 	raw, status, sendErr, notSent := c.quotaRequestOutcome(ctx, transport.Request{Operation: in.op, Method: http.MethodPost, URL: c.billingRoute("v2", path), Body: terms.body(), OK: []int{200}, Once: true, KeepObservedStatus: true}, credentials)
+	evidence = quotaWriteResult{sent: "unknown", status: status}
+	if status > 0 {
+		evidence.sent = "yes"
+	}
 	if notSent {
-		return result, status, syntheticNotSentError(sendErr)
+		requestNotSent = true
+		return result, status, sendErr
 	}
 	result.outcome.Sent = "unknown"
 	if status > 0 {
@@ -470,21 +498,21 @@ func (c *Client) runSyntheticMutationLocked(ctx context.Context, in syntheticMut
 		return result, status, sendErr
 	}
 	result.outcome.Stage = "unconfirmed"
-	a := &quotaAttempt{key: terms.key(in), credentials: credentials, bound: quotaSettlementBound, reconcile: c.syntheticMutationReconciler(in, terms, credentials), result: quotaWriteResult{sent: result.outcome.Sent, status: status}}
+	a := &quotaAttempt{key: terms.key(in), credentials: credentials, scope: scope, bound: quotaSettlementBound, reconcile: c.syntheticMutationReconciler(in, terms, credentials), result: quotaWriteResult{sent: result.outcome.Sent, status: status}}
 	c.recordQuotaAttempt(a)
 	if sendErr != nil {
-		return result, status, quotaUnsettled(in.op, sendErr)
+		return result, status, quotaPending(in.op, sendErr)
 	}
 	decoded, err := decodeSyntheticMutation(in.op, raw)
 	if err != nil {
-		return result, status, quotaUnsettled(in.op, err)
+		return result, status, quotaPending(in.op, err)
 	}
 	a.result.orderID = decoded.orderID
 	a.result.paymentPending = decoded.paymentPending
 	result.orderID = decoded.orderID
 	result.paymentPending = decoded.paymentPending
 	if result.paymentPending {
-		return result, status, quotaUnsettled(in.op, nil)
+		return result, status, quotaPending(in.op, nil)
 	}
 	if in.noWait {
 		result.outcome.Stage = "accepted"
@@ -494,14 +522,24 @@ func (c *Client) runSyntheticMutationLocked(ctx context.Context, in syntheticMut
 	if err != nil {
 		return result, status, err
 	}
-	c.clearQuotaAttempt("synthetic")
+	c.completeQuotaAttempt("synthetic")
 	result.quota = resolution.quota
 	result.confirmed = true
 	result.outcome.Stage = "confirmed"
 	return result, status, nil
 }
 
+func finalizeSyntheticOutcome(result *syntheticMutationResult, err *error, op string, status int, requestNotSent bool) {
+	if result.outcome.Sent == "no" && (requestNotSent || errors.Is(*err, context.Canceled) || errors.Is(*err, context.DeadlineExceeded)) {
+		*err = syntheticNotSentError(*err)
+	}
+	result.outcome.Error = quotaOutcomeError(op, *err, status)
+}
+
 func syntheticNotSentError(err error) error {
+	if errors.Is(err, transport.ErrCredentialLimit) {
+		return err
+	}
 	var api *core.APIError
 	if errors.As(err, &api) && api.StatusCode == 0 {
 		safe := *api
@@ -518,26 +556,6 @@ func syntheticQuotaTimes(op string, q Quota) error {
 		}
 	}
 	return nil
-}
-
-func (c *Client) syntheticEarlyEvidence() (syntheticMutationResult, quotaAttemptKey, int, bool) {
-	c.quotaMu.attemptMu.Lock()
-	defer c.quotaMu.attemptMu.Unlock()
-	a := c.quotaMu.syntheticEvidence
-	if a == nil {
-		return syntheticMutationResult{}, quotaAttemptKey{}, 0, false
-	}
-	// Only immutable evidence is safe without the long-lived quota lock.
-	sent := a.sent
-	if sent == "" {
-		sent = "unknown"
-	}
-	out := syntheticMutationResult{outcome: QuotaMutationOutcome{Sent: sent, Stage: "unconfirmed"}, action: a.key.action}
-	end := a.key.expectedEndTime
-	if _, err := end.MarshalJSON(); err == nil {
-		out.previous = &end
-	}
-	return out, a.key, a.status, true
 }
 
 func syntheticInitialResult(in syntheticMutationInput) syntheticMutationResult {

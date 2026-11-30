@@ -150,7 +150,7 @@ func (c *Client) sendProjectQuote(ctx context.Context, op, id string, spec proje
 func (c *Client) exchangeProjectPrice(ctx context.Context, k call) (*envelope, error) {
 	var credentials []string
 	var raw json.RawMessage
-	status, err := c.c.DoJSONStatus(ctx, transport.Request{Operation: k.op, Method: k.method, URL: k.url, Body: k.body, OK: k.ok, Idempotent: true, NoRedirect: true, SentCredentials: &credentials, Headers: map[string]string{"region": k.regionID, "region_id": k.regionID}}, &raw)
+	status, err := c.c.DoJSONStatus(ctx, transport.Request{Operation: k.op, Method: k.method, URL: k.url, Body: k.body, OK: k.ok, Idempotent: true, SideEffectFree: true, NoRedirect: true, SentCredentials: &credentials, Headers: map[string]string{"region": k.regionID, "region_id": k.regionID}}, &raw)
 	if err != nil {
 		var syn *json.SyntaxError
 		if status > 0 && errors.As(err, &syn) {

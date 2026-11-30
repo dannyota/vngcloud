@@ -127,7 +127,7 @@ func (c *Client) resolveEndpointSpec(ctx context.Context, o *endpointOp, in *Cre
 
 func (o *endpointOp) quote(ctx context.Context, s *endpointSpec) (float64, error) {
 	code := 0
-	env, err := o.envelope(ctx, transport.Request{Method: http.MethodPost, URL: o.route("vnetwork/billing/v1", []string{"price"}, nil), Body: endpointQuoteRequest(s.info), Idempotent: true, OK: []int{http.StatusOK}}, &code)
+	env, err := o.envelope(ctx, transport.Request{Method: http.MethodPost, URL: o.route("vnetwork/billing/v1", []string{"price"}, nil), Body: endpointQuoteRequest(s.info), Idempotent: true, SideEffectFree: true, OK: []int{http.StatusOK}}, &code)
 	if err != nil {
 		return 0, err
 	}
@@ -154,78 +154,82 @@ func (o *endpointOp) quote(ctx context.Context, s *endpointSpec) (float64, error
 
 // QuoteCreateEndpoint reads a fresh monthly VND quote for one Gateway
 // endpoint. It creates nothing and ignores MaxPrice.
-func (c *Client) QuoteCreateEndpoint(ctx context.Context, in *CreateEndpointInput) (*QuoteCreateEndpointOutput, error) {
-	const op = "network.QuoteCreateEndpoint"
-	if err := checkEndpointCreateInput(op, in); err != nil {
-		return nil, err
-	}
-	o := &endpointOp{c: c, op: op}
-	s, err := c.resolveEndpointSpec(ctx, o, in)
-	if err != nil {
-		return nil, err
-	}
-	amount, err := o.quote(ctx, s)
-	if err != nil {
-		return nil, err
-	}
-	return &QuoteCreateEndpointOutput{MonthlyPrice: amount, Currency: "VND"}, nil
+func (c *Client) QuoteCreateEndpoint(ctx context.Context, in *CreateEndpointInput) (out *QuoteCreateEndpointOutput, err error) {
+	return core.Scoped(ctx, "network.QuoteCreateEndpoint", func(ctx context.Context) (out *QuoteCreateEndpointOutput, err error) {
+		const op = "network.QuoteCreateEndpoint"
+		if err := checkEndpointCreateInput(op, in); err != nil {
+			return nil, err
+		}
+		o := &endpointOp{c: c, op: op}
+		s, err := c.resolveEndpointSpec(ctx, o, in)
+		if err != nil {
+			return nil, err
+		}
+		amount, err := o.quote(ctx, s)
+		if err != nil {
+			return nil, err
+		}
+		return &QuoteCreateEndpointOutput{MonthlyPrice: amount, Currency: "VND"}, nil
+	})
 }
 
 // CreateEndpoint buys one Gateway endpoint in hcm-3 with one POST
 // and waits for ACTIVE. It requests auto-renew off but reads no billing state.
 // The quote cap is not a server price lock.
-func (c *Client) CreateEndpoint(ctx context.Context, in *CreateEndpointInput) (*CreateEndpointOutput, error) {
-	const op = "network.CreateEndpoint"
-	if err := checkEndpointCreateInput(op, in); err != nil {
-		return nil, err
-	}
-	o := &endpointOp{c: c, op: op}
-	s, err := c.resolveEndpointSpec(ctx, o, in)
-	if err != nil {
-		return nil, err
-	}
-	before, err := o.inventory(ctx)
-	if err != nil {
-		return nil, err
-	}
-	baseline := make(map[string]bool, len(before))
-	for _, row := range before {
-		baseline[row.UUID] = true
-		if row.EndpointName == in.Name && row.VPCID == in.VPCID {
-			return nil, fmt.Errorf("%w: %s: an endpoint with this name exists in the VPC", core.ErrInvalidInput, op)
-		}
-	}
-	amount, err := o.quote(ctx, s)
-	if err != nil {
-		return nil, err
-	}
-	if amount > in.MaxPrice {
-		return nil, fmt.Errorf("%w: %s: quote %.0f VND exceeds MaxPrice %.0f VND", core.ErrPriceAboveMax, op, amount, in.MaxPrice)
-	}
-	out := &CreateEndpointOutput{MonthlyPrice: amount, Currency: "VND"}
-	code := 0
-	env, notSent, err := o.send(ctx, transport.Request{Method: http.MethodPost, URL: o.route("vnetwork/v1", []string{"endpoints"}, nil), Body: endpointCreateBody{endpointQuoteBody: endpointQuoteRequest(s.info), TagDetails: []struct{}{}}, OK: []int{http.StatusCreated}, Once: true}, &code)
-	if err != nil {
-		if (notSent != nil && *notSent) || endpointDefiniteRefusal(err) {
+func (c *Client) CreateEndpoint(ctx context.Context, in *CreateEndpointInput) (out *CreateEndpointOutput, err error) {
+	return core.Scoped(ctx, "network.CreateEndpoint", func(ctx context.Context) (out *CreateEndpointOutput, err error) {
+		const op = "network.CreateEndpoint"
+		if err := checkEndpointCreateInput(op, in); err != nil {
 			return nil, err
 		}
-		return out, endpointUnsettled(op, err)
-	}
-	var accepted struct {
-		UUID string `json:"uuid"`
-		Name string `json:"name"`
-	}
-	if decodeNATEnvelope(env.Data, &accepted, reflect.TypeFor[struct{}]()) != nil || !endpointIDForm.MatchString(accepted.UUID) || accepted.Name != in.Name || baseline[accepted.UUID] {
-		return out, endpointUnsettled(op, endpointInvalid(op))
-	}
-	out.EndpointID = accepted.UUID
-	deadline := c.now().Add(15 * time.Minute)
-	waitCtx, cancel := context.WithTimeout(ctx, 15*time.Minute)
-	defer cancel()
-	if err := o.waitCreate(waitCtx, s, baseline, out, deadline); err != nil {
-		return out, err
-	}
-	return out, nil
+		o := &endpointOp{c: c, op: op}
+		s, err := c.resolveEndpointSpec(ctx, o, in)
+		if err != nil {
+			return nil, err
+		}
+		before, err := o.inventory(ctx)
+		if err != nil {
+			return nil, err
+		}
+		baseline := make(map[string]bool, len(before))
+		for _, row := range before {
+			baseline[row.UUID] = true
+			if row.EndpointName == in.Name && row.VPCID == in.VPCID {
+				return nil, fmt.Errorf("%w: %s: an endpoint with this name exists in the VPC", core.ErrInvalidInput, op)
+			}
+		}
+		amount, err := o.quote(ctx, s)
+		if err != nil {
+			return nil, err
+		}
+		if amount > in.MaxPrice {
+			return nil, fmt.Errorf("%w: %s: quote %.0f VND exceeds MaxPrice %.0f VND", core.ErrPriceAboveMax, op, amount, in.MaxPrice)
+		}
+		out = &CreateEndpointOutput{MonthlyPrice: amount, Currency: "VND"}
+		code := 0
+		env, notSent, err := o.send(ctx, transport.Request{Method: http.MethodPost, URL: o.route("vnetwork/v1", []string{"endpoints"}, nil), Body: endpointCreateBody{endpointQuoteBody: endpointQuoteRequest(s.info), TagDetails: []struct{}{}}, OK: []int{http.StatusCreated}, Once: true}, &code)
+		if err != nil {
+			if (notSent != nil && *notSent) || endpointDefiniteRefusal(err) {
+				return nil, err
+			}
+			return out, endpointUnsettled(op, err)
+		}
+		var accepted struct {
+			UUID string `json:"uuid"`
+			Name string `json:"name"`
+		}
+		if decodeNATEnvelope(env.Data, &accepted, reflect.TypeFor[struct{}]()) != nil || !endpointIDForm.MatchString(accepted.UUID) || accepted.Name != in.Name || baseline[accepted.UUID] {
+			return out, endpointUnsettled(op, endpointInvalid(op))
+		}
+		out.EndpointID = accepted.UUID
+		deadline := c.now().Add(15 * time.Minute)
+		waitCtx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+		defer cancel()
+		if err := o.waitCreate(waitCtx, s, baseline, out, deadline); err != nil {
+			return out, err
+		}
+		return out, nil
+	})
 }
 
 func (o *endpointOp) preflightDelete(rows []endpointRow, in *DeleteEndpointInput) (*endpointRow, error) {
@@ -258,48 +262,50 @@ func (o *endpointOp) preflightDelete(rows []endpointRow, in *DeleteEndpointInput
 // with one DELETE and waits until a complete scoped list omits it. Deleting an
 // endpoint a cluster uses breaks that cluster's private access, and deletion
 // promises no refund.
-func (c *Client) DeleteEndpoint(ctx context.Context, in *DeleteEndpointInput) (*DeleteEndpointOutput, error) {
-	const op = "network.DeleteEndpoint"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if err := checkEndpointForm(op, "EndpointID", in.EndpointID, "enp-<uuid>", endpointIDForm); err != nil {
-		return nil, err
-	}
-	if err := checkEndpointForm(op, "VPCID", in.VPCID, "net-<uuid>", vpcPattern); err != nil {
-		return nil, err
-	}
-	if err := c.endpointProvenance(op); err != nil {
-		return nil, err
-	}
-	o := &endpointOp{c: c, op: op}
-	if err := o.discoverScope(ctx); err != nil {
-		return nil, err
-	}
-	rows, err := o.deleteInventory(ctx)
-	if err != nil {
-		return nil, err
-	}
-	row, err := o.preflightDelete(rows, in)
-	if err != nil {
-		return nil, err
-	}
-	out := &DeleteEndpointOutput{EndpointID: in.EndpointID}
-	code := 0
-	body := endpointDeleteBody{EndpointUUID: in.EndpointID, VPCUUID: in.VPCID, EndpointServiceUUID: row.Service.UUID, RegionUUID: o.scope.zone, ProjectUUID: o.scope.project}
-	_, notSent, err := o.send(ctx, transport.Request{Method: http.MethodDelete, URL: o.route("vnetwork/v1", []string{"endpoints", in.EndpointID}, nil), Body: body, OK: []int{http.StatusOK}, Once: true}, &code)
-	if err != nil {
-		if (notSent != nil && *notSent) || endpointDefiniteRefusal(err) {
+func (c *Client) DeleteEndpoint(ctx context.Context, in *DeleteEndpointInput) (out *DeleteEndpointOutput, err error) {
+	return core.Scoped(ctx, "network.DeleteEndpoint", func(ctx context.Context) (out *DeleteEndpointOutput, err error) {
+		const op = "network.DeleteEndpoint"
+		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err
 		}
-		return out, endpointUnsettled(op, err)
-	}
-	deadline := c.now().Add(10 * time.Minute)
-	waitCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
-	defer cancel()
-	if err := o.waitDelete(waitCtx, in.EndpointID, deadline); err != nil {
-		return out, err
-	}
-	out.Deleted = true
-	return out, nil
+		if err := checkEndpointForm(op, "EndpointID", in.EndpointID, "enp-<uuid>", endpointIDForm); err != nil {
+			return nil, err
+		}
+		if err := checkEndpointForm(op, "VPCID", in.VPCID, "net-<uuid>", vpcPattern); err != nil {
+			return nil, err
+		}
+		if err := c.endpointProvenance(op); err != nil {
+			return nil, err
+		}
+		o := &endpointOp{c: c, op: op}
+		if err := o.discoverScope(ctx); err != nil {
+			return nil, err
+		}
+		rows, err := o.deleteInventory(ctx)
+		if err != nil {
+			return nil, err
+		}
+		row, err := o.preflightDelete(rows, in)
+		if err != nil {
+			return nil, err
+		}
+		out = &DeleteEndpointOutput{EndpointID: in.EndpointID}
+		code := 0
+		body := endpointDeleteBody{EndpointUUID: in.EndpointID, VPCUUID: in.VPCID, EndpointServiceUUID: row.Service.UUID, RegionUUID: o.scope.zone, ProjectUUID: o.scope.project}
+		_, notSent, err := o.send(ctx, transport.Request{Method: http.MethodDelete, URL: o.route("vnetwork/v1", []string{"endpoints", in.EndpointID}, nil), Body: body, OK: []int{http.StatusOK}, Once: true}, &code)
+		if err != nil {
+			if (notSent != nil && *notSent) || endpointDefiniteRefusal(err) {
+				return nil, err
+			}
+			return out, endpointUnsettled(op, err)
+		}
+		deadline := c.now().Add(10 * time.Minute)
+		waitCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+		defer cancel()
+		if err := o.waitDelete(waitCtx, in.EndpointID, deadline); err != nil {
+			return out, err
+		}
+		out.Deleted = true
+		return out, nil
+	})
 }

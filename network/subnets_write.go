@@ -285,58 +285,60 @@ type DeleteSubnetOutput struct{}
 // bound runs out, the returned error wraps ErrFailed or ErrNotSettled; a
 // rerun is safe either way, since DeleteSubnet always reads first.
 func (c *Client) DeleteSubnet(ctx context.Context, in *DeleteSubnetInput) (*DeleteSubnetOutput, error) {
-	const op = "network.DeleteSubnet"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if err := core.CheckPathID(op, "VPCID", in.VPCID); err != nil {
-		return nil, err
-	}
-	if err := core.CheckPathID(op, "SubnetID", in.SubnetID); err != nil {
-		return nil, err
-	}
+	return core.Scoped(ctx, "network.DeleteSubnet", func(ctx context.Context) (*DeleteSubnetOutput, error) {
+		const op = "network.DeleteSubnet"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
+		}
+		if err := core.CheckPathID(op, "VPCID", in.VPCID); err != nil {
+			return nil, err
+		}
+		if err := core.CheckPathID(op, "SubnetID", in.SubnetID); err != nil {
+			return nil, err
+		}
 
-	current, err := c.GetSubnet(ctx, &GetSubnetInput{VPCID: in.VPCID, SubnetID: in.SubnetID})
-	if err != nil {
-		return nil, err
-	}
-	if current.Subnet.Status == subnetStatusDeleted {
-		return nil, fmt.Errorf("%w: %s: subnet %s is already DELETED", core.ErrNotFound, op, in.SubnetID)
-	}
-	if current.Subnet.NetworkID != "" && current.Subnet.NetworkID != in.VPCID {
-		return nil, core.InvalidInput(op, "VPCID", "the VPC containing the subnet")
-	}
+		current, err := c.GetSubnet(ctx, &GetSubnetInput{VPCID: in.VPCID, SubnetID: in.SubnetID})
+		if err != nil {
+			return nil, err
+		}
+		if current.Subnet.Status == subnetStatusDeleted {
+			return nil, fmt.Errorf("%w: %s: subnet %s is already DELETED", core.ErrNotFound, op, in.SubnetID)
+		}
+		if current.Subnet.NetworkID != "" && current.Subnet.NetworkID != in.VPCID {
+			return nil, core.InvalidInput(op, "VPCID", "the VPC containing the subnet")
+		}
 
-	if err := checkSubnetNotInUse(ctx, c, op, in.SubnetID); err != nil {
-		return nil, err
-	}
-	if err := checkSubnetNotHeldByNetworkACL(ctx, c, op, in.VPCID, in.SubnetID); err != nil {
-		return nil, err
-	}
+		if err := checkSubnetNotInUse(ctx, c, op, in.SubnetID); err != nil {
+			return nil, err
+		}
+		if err := checkSubnetNotHeldByNetworkACL(ctx, c, op, in.VPCID, in.SubnetID); err != nil {
+			return nil, err
+		}
 
-	projectID, err := c.c.RequireProjectID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	req := transport.Request{
-		Operation: op,
-		Method:    http.MethodDelete,
-		URL:       c.networkURL([]string{projectID, "networks", in.VPCID, "subnets", in.SubnetID}, nil),
-		OK:        []int{200},
-	}
-	if err := c.c.DoJSON(ctx, req, nil); err != nil {
-		if confirmErr := c.confirmSubnetDeleteOn5xx(ctx, in.VPCID, in.SubnetID, err); confirmErr != nil {
-			return nil, confirmErr
+		projectID, err := c.c.RequireProjectID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		req := transport.Request{
+			Operation: op,
+			Method:    http.MethodDelete,
+			URL:       c.networkURL([]string{projectID, "networks", in.VPCID, "subnets", in.SubnetID}, nil),
+			OK:        []int{200},
+		}
+		if err := c.c.DoJSON(ctx, req, nil); err != nil {
+			if confirmErr := c.confirmSubnetDeleteOn5xx(ctx, in.VPCID, in.SubnetID, err); confirmErr != nil {
+				return nil, confirmErr
+			}
+			return &DeleteSubnetOutput{}, nil
+		}
+		if in.NoWait {
+			return &DeleteSubnetOutput{}, nil
+		}
+		if err := c.waitSubnetDeleted(ctx, op, in.VPCID, in.SubnetID); err != nil {
+			return &DeleteSubnetOutput{}, err
 		}
 		return &DeleteSubnetOutput{}, nil
-	}
-	if in.NoWait {
-		return &DeleteSubnetOutput{}, nil
-	}
-	if err := c.waitSubnetDeleted(ctx, op, in.VPCID, in.SubnetID); err != nil {
-		return &DeleteSubnetOutput{}, err
-	}
-	return &DeleteSubnetOutput{}, nil
+	})
 }
 
 // checkSubnetNotInUse returns ErrInUse, sending nothing else, when

@@ -47,56 +47,66 @@ type QuotaStatusError struct {
 
 // GetQuotaStatus is a sequential snapshot. Its renewal window describes
 // timing only and grants no authority to mutate a quota.
-func (c *Client) GetQuotaStatus(ctx context.Context, in *GetQuotaStatusInput) (*GetQuotaStatusOutput, error) {
+func (c *Client) GetQuotaStatus(ctx context.Context, in *GetQuotaStatusInput) (finalOut *GetQuotaStatusOutput, finalErr error) {
 	const op = "monitor.GetQuotaStatus"
-	kinds := []string{"Synthetic", "Email", "SMS"}
-	if in != nil && in.Kind != "" {
-		switch strings.ToLower(in.Kind) {
-		case "synthetic":
-			kinds = kinds[:1]
-		case "email":
-			kinds = kinds[1:2]
-		case "sms":
-			kinds = kinds[2:]
-		default:
-			return nil, fmt.Errorf("%s: Kind must be synthetic, email, or sms: %w", op, core.ErrInvalidInput)
-		}
-	}
-	out := &GetQuotaStatusOutput{AsOf: c.now().UTC(), Items: make([]QuotaStatusRow, 0, len(kinds)), Complete: true}
-	var credentials monitorReadCredentials
-	var causes []error
-	reader := quotaCompositeReader{client: c, credentials: &credentials}
-	for _, kind := range kinds {
-		row := QuotaStatusRow{Kind: kind}
-		err := ctx.Err()
-		if err == nil {
-			row, err = c.quotaStatusRow(ctx, op, kind, out.AsOf, &reader)
-		}
-		if err != nil {
-			out.Complete = false
-			causes = append(causes, err)
-			metadata := &QuotaStatusError{Code: "RequestFailed", Operation: op}
-			var api *core.APIError
-			if errors.As(err, &api) {
-				metadata.Code = api.Code
-				metadata.Status = api.StatusCode
+	return core.Scoped(ctx, op, func(ctx context.Context) (*GetQuotaStatusOutput, error) {
+		kinds := []string{"Synthetic", "Email", "SMS"}
+		if in != nil && in.Kind != "" {
+			switch strings.ToLower(in.Kind) {
+			case "synthetic":
+				kinds = kinds[:1]
+			case "email":
+				kinds = kinds[1:2]
+			case "sms":
+				kinds = kinds[2:]
+			default:
+				return nil, fmt.Errorf("%s: Kind must be synthetic, email, or sms: %w", op, core.ErrInvalidInput)
 			}
-			row = QuotaStatusRow{Kind: kind, Status: "unavailable", Error: metadata}
 		}
-		out.Items = append(out.Items, row)
-	}
-	// Retained credentials cover every component, including later refreshes.
-	for i := range out.Items {
-		row := &out.Items[i]
-		c.scrubCatalogText(&credentials, &row.ClassName, &row.PackageName, &row.Status)
-		if q := row.Quota; q != nil {
-			c.scrubCatalogText(&credentials, &q.ID, &q.Name, &q.Type, &q.Status, &q.PackageID)
+		out := &GetQuotaStatusOutput{AsOf: c.now().UTC(), Items: make([]QuotaStatusRow, 0, len(kinds)), Complete: true}
+		var credentials monitorReadCredentials
+		var causes []error
+		reader := quotaCompositeReader{client: c, credentials: &credentials}
+		for _, kind := range kinds {
+			row := QuotaStatusRow{Kind: kind}
+			err := ctx.Err()
+			if err == nil {
+				row, err = c.quotaStatusRow(ctx, op, kind, out.AsOf, &reader)
+			}
+			if err != nil {
+				out.Complete = false
+				causes = append(causes, err)
+				metadata := &QuotaStatusError{Code: "RequestFailed", Operation: op}
+				var api *core.APIError
+				if errors.As(err, &api) {
+					metadata.Code = api.Code
+					metadata.Status = api.StatusCode
+				}
+				row = QuotaStatusRow{Kind: kind, Status: "unavailable", Error: metadata}
+			}
+			out.Items = append(out.Items, row)
 		}
-	}
-	if !out.Complete {
-		return out, fmt.Errorf("%s: %w", op, errors.Join(append([]error{ErrQuotaStatusIncomplete}, causes...)...))
-	}
-	return out, nil
+		if !out.Complete {
+			return out, fmt.Errorf("%s: %w", op, errors.Join(append([]error{ErrQuotaStatusIncomplete}, causes...)...))
+		}
+		return out, nil
+	}, func(values []string, _ bool, exhausted bool, out **GetQuotaStatusOutput, err *error) {
+		if exhausted {
+			*err = errors.Join(ErrQuotaStatusIncomplete, *err)
+			return
+		}
+		if *out == nil {
+			return
+		}
+		credentials := monitorReadCredentials(values)
+		for i := range (*out).Items {
+			row := &(*out).Items[i]
+			c.scrubCatalogText(&credentials, &row.ClassName, &row.PackageName, &row.Status)
+			if q := row.Quota; q != nil {
+				c.scrubCatalogText(&credentials, &q.ID, &q.Name, &q.Type, &q.Status, &q.PackageID)
+			}
+		}
+	})
 }
 
 func (c *Client) quotaStatusRow(ctx context.Context, op, kind string, asOf time.Time, reader *quotaCompositeReader) (QuotaStatusRow, error) {

@@ -46,26 +46,28 @@ type ResizeLoadBalancerInput struct {
 // checks the shape before the ID). It ignores Input.MaxPrice and
 // Input.NoWait, which govern only an actual resize.
 func (c *Client) QuoteResizeLoadBalancer(ctx context.Context, in *ResizeLoadBalancerInput) (*pricing.GetQuoteOutput, error) {
-	const op = "loadbalancer.QuoteResizeLoadBalancer"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	for _, id := range [...]struct{ field, value string }{
-		{"LoadBalancerID", in.LoadBalancerID},
-		{"PackageID", in.PackageID},
-	} {
-		if err := core.CheckPathID(op, id.field, id.value); err != nil {
+	return core.Scoped(ctx, "loadbalancer.QuoteResizeLoadBalancer", func(ctx context.Context) (*pricing.GetQuoteOutput, error) {
+		const op = "loadbalancer.QuoteResizeLoadBalancer"
+		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err
 		}
-	}
+		for _, id := range [...]struct{ field, value string }{
+			{"LoadBalancerID", in.LoadBalancerID},
+			{"PackageID", in.PackageID},
+		} {
+			if err := core.CheckPathID(op, id.field, id.value); err != nil {
+				return nil, err
+			}
+		}
 
-	return c.pricing.GetQuote(ctx, &pricing.GetQuoteInput{
-		ResourceType: pricing.ResourceLoadBalancer,
-		Action:       pricing.ActionResize,
-		ResourceInfo: map[string]any{
-			"packageId":      in.PackageID,
-			"loadBalancerId": in.LoadBalancerID,
-		},
+		return c.pricing.GetQuote(ctx, &pricing.GetQuoteInput{
+			ResourceType: pricing.ResourceLoadBalancer,
+			Action:       pricing.ActionResize,
+			ResourceInfo: map[string]any{
+				"packageId":      in.PackageID,
+				"loadBalancerId": in.LoadBalancerID,
+			},
+		})
 	})
 }
 
@@ -120,96 +122,97 @@ type resizeLoadBalancerBody struct {
 // with PackageID equal to the new package. If it reaches ERROR instead, the
 // returned error wraps ErrFailed; if the bound runs out, or a read or a
 // sleep fails, such as from a canceled ctx, it wraps ErrNotSettled, whose
-// message says the resize was accepted and must not be repeated. Either way
-// the Output is never nil. NoWait skips this wait and returns the load
-// balancer as last read, before the PUT, at once.
+// message says the resize was accepted and must not be repeated. NoWait skips
+// this wait and returns the load balancer as last read, before the PUT.
 func (c *Client) ResizeLoadBalancer(ctx context.Context, in *ResizeLoadBalancerInput) (*ResizeLoadBalancerOutput, error) {
-	const op = "loadbalancer.ResizeLoadBalancer"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	for _, id := range [...]struct{ field, value string }{
-		{"LoadBalancerID", in.LoadBalancerID},
-		{"PackageID", in.PackageID},
-	} {
-		if err := core.CheckPathID(op, id.field, id.value); err != nil {
+	return core.Scoped(ctx, "loadbalancer.ResizeLoadBalancer", func(ctx context.Context) (*ResizeLoadBalancerOutput, error) {
+		const op = "loadbalancer.ResizeLoadBalancer"
+		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err
 		}
-	}
-	if err := checkMaxPrice(op, in.MaxPrice); err != nil {
-		return nil, err
-	}
-
-	unlock, err := c.lockLoadBalancer(ctx, in.LoadBalancerID)
-	if err != nil {
-		return nil, err
-	}
-	defer unlock()
-
-	current, err := c.GetLoadBalancer(ctx, &GetLoadBalancerInput{LoadBalancerID: in.LoadBalancerID})
-	if err != nil {
-		return nil, err
-	}
-	if current.LoadBalancer.PackageID == in.PackageID {
-		return &ResizeLoadBalancerOutput{LoadBalancer: current.LoadBalancer, Changed: false}, nil
-	}
-
-	if err := c.waitLoadBalancerPreWriteReady(ctx, op, in.LoadBalancerID); err != nil {
-		return nil, err
-	}
-
-	// Quote with ResizeLoadBalancer's own op, rather than calling
-	// QuoteResizeLoadBalancer directly, so a quote failure here is reported
-	// under this call's own name; QuoteResizeLoadBalancer, called
-	// separately, keeps its own independent behavior. The shape checks
-	// above already cover everything QuoteResizeLoadBalancer would check.
-	// quotedPrice reads and checks the quote itself (missing, null,
-	// non-finite, 0), regardless of what pricing.Client.GetQuote would have
-	// done with the same response; allowNegative is true here, since a
-	// downsize's quote may legitimately price below zero as a refund, which
-	// never exceeds MaxPrice (checkMaxPrice above already refused a
-	// negative one).
-	price, err := c.quotedPrice(ctx, op, pricing.ActionResize, map[string]any{
-		"packageId":      in.PackageID,
-		"loadBalancerId": in.LoadBalancerID,
-	}, true)
-	if err != nil {
-		return nil, err
-	}
-	if price > in.MaxPrice {
-		return nil, fmt.Errorf("%w: %s: quote %.0f VND exceeds MaxPrice %.0f VND", ErrPriceAboveMax, op, price, in.MaxPrice)
-	}
-
-	projectID, err := c.c.RequireProjectID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	req := transport.Request{
-		Operation: op,
-		Method:    http.MethodPut,
-		URL:       c.lbURL([]string{projectID, "loadBalancers", in.LoadBalancerID, "resize"}, nil),
-		Body:      resizeLoadBalancerBody{PackageID: in.PackageID},
-		OK:        httpStatusOKWrite,
-		Once:      true,
-	}
-	if err := c.c.DoJSON(ctx, req, nil); err != nil {
-		if isBusyRefusal(err) {
-			return nil, fmt.Errorf("%w: %s: load balancer %s: %w", ErrBusy, op, in.LoadBalancerID, err)
+		for _, id := range [...]struct{ field, value string }{
+			{"LoadBalancerID", in.LoadBalancerID},
+			{"PackageID", in.PackageID},
+		} {
+			if err := core.CheckPathID(op, id.field, id.value); err != nil {
+				return nil, err
+			}
 		}
-		return nil, wrapAmbiguousResizeErr(op, in.LoadBalancerID, err)
-	}
+		if err := checkMaxPrice(op, in.MaxPrice); err != nil {
+			return nil, err
+		}
 
-	if in.NoWait {
-		fallback := current.LoadBalancer
-		fallback.PackageID = in.PackageID
-		return &ResizeLoadBalancerOutput{LoadBalancer: fallback, QuotedPrice: price, Changed: true}, nil
-	}
+		unlock, err := c.lockLoadBalancer(ctx, in.LoadBalancerID)
+		if err != nil {
+			return nil, err
+		}
+		defer unlock()
 
-	settled, waitErr := c.waitLoadBalancerResized(ctx, op, in.LoadBalancerID, in.PackageID)
-	if settled == nil {
-		settled = &current.LoadBalancer
-	}
-	return &ResizeLoadBalancerOutput{LoadBalancer: *settled, QuotedPrice: price, Changed: true}, waitErr
+		current, err := c.GetLoadBalancer(ctx, &GetLoadBalancerInput{LoadBalancerID: in.LoadBalancerID})
+		if err != nil {
+			return nil, err
+		}
+		if current.LoadBalancer.PackageID == in.PackageID {
+			return &ResizeLoadBalancerOutput{LoadBalancer: current.LoadBalancer, Changed: false}, nil
+		}
+
+		if err := c.waitLoadBalancerPreWriteReady(ctx, op, in.LoadBalancerID); err != nil {
+			return nil, err
+		}
+
+		// Quote with ResizeLoadBalancer's own op, rather than calling
+		// QuoteResizeLoadBalancer directly, so a quote failure here is reported
+		// under this call's own name; QuoteResizeLoadBalancer, called
+		// separately, keeps its own independent behavior. The shape checks
+		// above already cover everything QuoteResizeLoadBalancer would check.
+		// quotedPrice reads and checks the quote itself (missing, null,
+		// non-finite, 0), regardless of what pricing.Client.GetQuote would have
+		// done with the same response; allowNegative is true here, since a
+		// downsize's quote may legitimately price below zero as a refund, which
+		// never exceeds MaxPrice (checkMaxPrice above already refused a
+		// negative one).
+		price, err := c.quotedPrice(ctx, op, pricing.ActionResize, map[string]any{
+			"packageId":      in.PackageID,
+			"loadBalancerId": in.LoadBalancerID,
+		}, true)
+		if err != nil {
+			return nil, err
+		}
+		if price > in.MaxPrice {
+			return nil, fmt.Errorf("%w: %s: quote %.0f VND exceeds MaxPrice %.0f VND", ErrPriceAboveMax, op, price, in.MaxPrice)
+		}
+
+		projectID, err := c.c.RequireProjectID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		req := transport.Request{
+			Operation: op,
+			Method:    http.MethodPut,
+			URL:       c.lbURL([]string{projectID, "loadBalancers", in.LoadBalancerID, "resize"}, nil),
+			Body:      resizeLoadBalancerBody{PackageID: in.PackageID},
+			OK:        httpStatusOKWrite,
+			Once:      true,
+		}
+		if err := c.c.DoJSON(ctx, req, nil); err != nil {
+			if isBusyRefusal(err) {
+				return nil, fmt.Errorf("%w: %s: load balancer %s: %w", ErrBusy, op, in.LoadBalancerID, err)
+			}
+			return nil, wrapAmbiguousResizeErr(op, in.LoadBalancerID, err)
+		}
+
+		if in.NoWait {
+			fallback := current.LoadBalancer
+			fallback.PackageID = in.PackageID
+			return &ResizeLoadBalancerOutput{LoadBalancer: fallback, QuotedPrice: price, Changed: true}, nil
+		}
+
+		settled, waitErr := c.waitLoadBalancerResized(ctx, op, in.LoadBalancerID, in.PackageID)
+		if settled == nil {
+			settled = &current.LoadBalancer
+		}
+		return &ResizeLoadBalancerOutput{LoadBalancer: *settled, QuotedPrice: price, Changed: true}, waitErr
+	})
 }
 
 // waitLoadBalancerResized is ResizeLoadBalancer's post-resize wait unless

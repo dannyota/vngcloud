@@ -103,43 +103,47 @@ type ImportSSHKeyOutput struct {
 // key may exist, and the caller lists keys by Name before importing it
 // again, rather than retrying blind.
 func (c *Client) ImportSSHKey(ctx context.Context, in *ImportSSHKeyInput) (out *ImportSSHKeyOutput, err error) {
-	ctx, scope := serverOperationContext(ctx)
-	defer finishServerOperation(scope, "compute.ImportSSHKey", &out, &err)
-	const op = "compute.ImportSSHKey"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	publicKey := strings.TrimSpace(in.PublicKey)
-	if strings.ContainsAny(publicKey, "\n\r") {
-		return nil, fmt.Errorf("%w: %s requires PublicKey to be one line", core.ErrInvalidInput, op)
-	}
-	if strings.Contains(publicKey, sshKeyPrivateKeyMarker) {
-		return nil, fmt.Errorf("%w: %s: PublicKey looks like a private key, not a public one", core.ErrInvalidInput, op)
-	}
+	var responseScope *serverResponseScope
 
-	projectID, err := c.c.RequireProjectID(ctx)
-	if err != nil {
-		return nil, err
-	}
+	return core.Scoped(ctx, "compute.ImportSSHKey", func(ctx context.Context) (out *ImportSSHKeyOutput, err error) {
+		ctx, scope := serverOperationContext(ctx)
+		responseScope = scope
+		const op = "compute.ImportSSHKey"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
+		}
+		publicKey := strings.TrimSpace(in.PublicKey)
+		if strings.ContainsAny(publicKey, "\n\r") {
+			return nil, fmt.Errorf("%w: %s requires PublicKey to be one line", core.ErrInvalidInput, op)
+		}
+		if strings.Contains(publicKey, sshKeyPrivateKeyMarker) {
+			return nil, fmt.Errorf("%w: %s: PublicKey looks like a private key, not a public one", core.ErrInvalidInput, op)
+		}
 
-	var resp struct {
-		Data sshKeyWriteResponse `json:"data"`
-	}
-	req := transport.Request{
-		Operation: op,
-		Method:    http.MethodPost,
-		URL:       c.computeURL("v2", []string{projectID, "sshKeys", "import"}, nil),
-		Body:      importSSHKeyBody{Name: in.Name, PubKey: publicKey},
-		OK:        []int{201},
-	}
-	status, err := c.doServerJSONStatus(ctx, req, &resp)
-	if err != nil {
-		return nil, wrapAmbiguousSSHKeyErr(op, in.Name, false, err)
-	}
-	if resp.Data.ID == "" {
-		return nil, &core.APIError{Operation: op, StatusCode: status, Message: "import response had no id"}
-	}
-	return &ImportSSHKeyOutput{SSHKey: resp.Data.toSSHKey()}, nil
+		projectID, err := c.c.RequireProjectID(ctx)
+		if err != nil {
+			return nil, err
+		}
+
+		var resp struct {
+			Data sshKeyWriteResponse `json:"data"`
+		}
+		req := transport.Request{
+			Operation: op,
+			Method:    http.MethodPost,
+			URL:       c.computeURL("v2", []string{projectID, "sshKeys", "import"}, nil),
+			Body:      importSSHKeyBody{Name: in.Name, PubKey: publicKey},
+			OK:        []int{201},
+		}
+		status, err := c.doServerJSONStatus(ctx, req, &resp)
+		if err != nil {
+			return nil, wrapAmbiguousSSHKeyErr(op, in.Name, false, err)
+		}
+		if resp.Data.ID == "" {
+			return nil, &core.APIError{Operation: op, StatusCode: status, Message: "import response had no id"}
+		}
+		return &ImportSSHKeyOutput{SSHKey: resp.Data.toSSHKey()}, nil
+	}, serverFinalizer[ImportSSHKeyOutput](&responseScope, "compute.ImportSSHKey"))
 }
 
 type createSSHKeyBody struct {
@@ -181,52 +185,56 @@ type CreateSSHKeyOutput struct {
 // that id in the error instead, so the caller deletes it directly rather
 // than searching for it.
 func (c *Client) CreateSSHKey(ctx context.Context, in *CreateSSHKeyInput) (out *CreateSSHKeyOutput, err error) {
-	ctx, scope := serverOperationContext(ctx)
-	defer finishServerOperation(scope, "compute.CreateSSHKey", &out, &err)
-	const op = "compute.CreateSSHKey"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
+	var responseScope *serverResponseScope
 
-	projectID, err := c.c.RequireProjectID(ctx)
-	if err != nil {
-		return nil, err
-	}
+	return core.Scoped(ctx, "compute.CreateSSHKey", func(ctx context.Context) (out *CreateSSHKeyOutput, err error) {
+		ctx, scope := serverOperationContext(ctx)
+		responseScope = scope
+		const op = "compute.CreateSSHKey"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
+		}
 
-	var resp struct {
-		Data sshKeyWriteResponse `json:"data"`
-	}
-	req := transport.Request{
-		Operation: op,
-		Method:    http.MethodPost,
-		URL:       c.computeURL("v2", []string{projectID, "sshKeys"}, nil),
-		Body:      createSSHKeyBody{Name: in.Name},
-		OK:        []int{201},
-		Sensitive: true,
-	}
-	status, err := c.doServerJSONStatus(ctx, req, &resp)
-	if err != nil {
-		return nil, wrapAmbiguousSSHKeyErr(op, in.Name, true, err)
-	}
-	modelJSON, modelErr := json.Marshal(resp.Data.toSSHKey())
-	if modelErr != nil || floatingip.Reflects(modelJSON, []string{resp.Data.PrivateKey}) {
-		return nil, invalidServerResponse(op, status, nil)
-	}
-	if resp.Data.ID == "" || resp.Data.PrivateKey == "" {
-		msg := "create response had no id or no private key; a key may exist, check with list-ssh-keys"
-		if resp.Data.ID != "" {
-			msg = fmt.Sprintf("create response for ssh key %s had no private key; its private key is lost, delete that key directly", resp.Data.ID)
+		projectID, err := c.c.RequireProjectID(ctx)
+		if err != nil {
+			return nil, err
 		}
-		return nil, &core.APIError{
-			Operation:  op,
-			StatusCode: status,
-			Message:    msg,
+
+		var resp struct {
+			Data sshKeyWriteResponse `json:"data"`
 		}
-	}
-	return &CreateSSHKeyOutput{
-		SSHKey:     resp.Data.toSSHKey(),
-		PrivateKey: vngcloud.Secret(resp.Data.PrivateKey),
-	}, nil
+		req := transport.Request{
+			Operation: op,
+			Method:    http.MethodPost,
+			URL:       c.computeURL("v2", []string{projectID, "sshKeys"}, nil),
+			Body:      createSSHKeyBody{Name: in.Name},
+			OK:        []int{201},
+			Sensitive: true,
+		}
+		status, err := c.doServerJSONStatus(ctx, req, &resp)
+		if err != nil {
+			return nil, wrapAmbiguousSSHKeyErr(op, in.Name, true, err)
+		}
+		modelJSON, modelErr := json.Marshal(resp.Data.toSSHKey())
+		if modelErr != nil || floatingip.Reflects(modelJSON, []string{resp.Data.PrivateKey}) {
+			return nil, invalidServerResponse(op, status, nil)
+		}
+		if resp.Data.ID == "" || resp.Data.PrivateKey == "" {
+			msg := "create response had no id or no private key; a key may exist, check with list-ssh-keys"
+			if resp.Data.ID != "" {
+				msg = fmt.Sprintf("create response for ssh key %s had no private key; its private key is lost, delete that key directly", resp.Data.ID)
+			}
+			return nil, &core.APIError{
+				Operation:  op,
+				StatusCode: status,
+				Message:    msg,
+			}
+		}
+		return &CreateSSHKeyOutput{
+			SSHKey:     resp.Data.toSSHKey(),
+			PrivateKey: vngcloud.Secret(resp.Data.PrivateKey),
+		}, nil
+	}, serverFinalizer[CreateSSHKeyOutput](&responseScope, "compute.CreateSSHKey"))
 }
 
 func mapSSHKeyDeleteNotFound(op, sshKeyID string, err error) error {

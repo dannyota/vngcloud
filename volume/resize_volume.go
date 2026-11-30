@@ -62,30 +62,32 @@ func buildResizeVolumeBody(op string, in *ResizeVolumeInput, current Volume) (re
 // ignores Input.MaxPrice and Input.NoWait, which govern only an actual
 // resize.
 func (c *Client) QuoteResizeVolume(ctx context.Context, in *ResizeVolumeInput) (*pricing.GetQuoteOutput, error) {
-	const op = "volume.QuoteResizeVolume"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if err := core.CheckPathID(op, "VolumeID", in.VolumeID); err != nil {
-		return nil, err
-	}
-	current, err := c.GetVolume(ctx, &GetVolumeInput{VolumeID: in.VolumeID})
-	if err != nil {
-		return nil, err
-	}
-	body, err := buildResizeVolumeBody(op, in, current.Volume)
-	if err != nil {
-		return nil, err
-	}
-	info, err := core.QuoteResourceInfo(body)
-	if err != nil {
-		return nil, err
-	}
-	info["volumeId"] = in.VolumeID
-	return c.pricing.GetQuote(ctx, &pricing.GetQuoteInput{
-		ResourceType: pricing.ResourceVolume,
-		Action:       pricing.ActionResize,
-		ResourceInfo: info,
+	return core.Scoped(ctx, "volume.QuoteResizeVolume", func(ctx context.Context) (*pricing.GetQuoteOutput, error) {
+		const op = "volume.QuoteResizeVolume"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
+		}
+		if err := core.CheckPathID(op, "VolumeID", in.VolumeID); err != nil {
+			return nil, err
+		}
+		current, err := c.GetVolume(ctx, &GetVolumeInput{VolumeID: in.VolumeID})
+		if err != nil {
+			return nil, err
+		}
+		body, err := buildResizeVolumeBody(op, in, current.Volume)
+		if err != nil {
+			return nil, err
+		}
+		info, err := core.QuoteResourceInfo(body)
+		if err != nil {
+			return nil, err
+		}
+		info["volumeId"] = in.VolumeID
+		return c.pricing.GetQuote(ctx, &pricing.GetQuoteInput{
+			ResourceType: pricing.ResourceVolume,
+			Action:       pricing.ActionResize,
+			ResourceInfo: info,
+		})
 	})
 }
 
@@ -128,69 +130,71 @@ type ResizeVolumeOutput struct {
 // volume attached must still be grown separately; ResizeVolume only grows
 // the block device.
 func (c *Client) ResizeVolume(ctx context.Context, in *ResizeVolumeInput) (*ResizeVolumeOutput, error) {
-	const op = "volume.ResizeVolume"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if err := core.CheckMaxPrice(op, in.MaxPrice); err != nil {
-		return nil, err
-	}
-	current, err := c.GetVolume(ctx, &GetVolumeInput{VolumeID: in.VolumeID})
-	if err != nil {
-		return nil, err
-	}
-	if !current.Volume.IsAvailable() && !current.Volume.IsInUse() {
-		return nil, fmt.Errorf("%w: %s: volume %s is %q", ErrUnexpectedStatus, op, in.VolumeID, current.Volume.Status)
-	}
-	body, err := buildResizeVolumeBody(op, in, current.Volume)
-	if err != nil {
-		return nil, err
-	}
-
-	info, err := core.QuoteResourceInfo(body)
-	if err != nil {
-		return nil, err
-	}
-	info["volumeId"] = in.VolumeID
-	quote, err := c.pricing.GetQuote(ctx, &pricing.GetQuoteInput{
-		ResourceType: pricing.ResourceVolume,
-		Action:       pricing.ActionResize,
-		ResourceInfo: info,
-	})
-	if err != nil {
-		return nil, err
-	}
-	if err := core.CheckPriceAboveMax(op, quote.OptimumPrice, in.MaxPrice); err != nil {
-		return nil, err
-	}
-
-	projectID, err := c.c.RequireProjectID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	req := transport.Request{
-		Operation: op,
-		Method:    http.MethodPut,
-		URL:       c.volumeURL("v2", []string{projectID, "volumes", in.VolumeID, "resize"}, nil),
-		Body:      body,
-		OK:        []int{202},
-		Once:      true,
-	}
-	if err := c.c.DoJSON(ctx, req, nil); err != nil {
-		if is4xxAPIError(err) {
+	return core.Scoped(ctx, "volume.ResizeVolume", func(ctx context.Context) (*ResizeVolumeOutput, error) {
+		const op = "volume.ResizeVolume"
+		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err
 		}
-		return &ResizeVolumeOutput{Volume: current.Volume, QuotedAdjustment: quote.OptimumPrice}, fmt.Errorf("%w: %s: volume %s: call GetVolume to check its status: %w", ErrNotSettled, op, in.VolumeID, err)
-	}
+		if err := core.CheckMaxPrice(op, in.MaxPrice); err != nil {
+			return nil, err
+		}
+		current, err := c.GetVolume(ctx, &GetVolumeInput{VolumeID: in.VolumeID})
+		if err != nil {
+			return nil, err
+		}
+		if !current.Volume.IsAvailable() && !current.Volume.IsInUse() {
+			return nil, fmt.Errorf("%w: %s: volume %s is %q", ErrUnexpectedStatus, op, in.VolumeID, current.Volume.Status)
+		}
+		body, err := buildResizeVolumeBody(op, in, current.Volume)
+		if err != nil {
+			return nil, err
+		}
 
-	if in.NoWait {
-		return &ResizeVolumeOutput{Volume: current.Volume, QuotedAdjustment: quote.OptimumPrice}, nil
-	}
-	settled, waitErr := c.waitVolumeResized(ctx, op, in.VolumeID, in.Size)
-	if settled == nil {
-		settled = &current.Volume
-	}
-	return &ResizeVolumeOutput{Volume: *settled, QuotedAdjustment: quote.OptimumPrice}, waitErr
+		info, err := core.QuoteResourceInfo(body)
+		if err != nil {
+			return nil, err
+		}
+		info["volumeId"] = in.VolumeID
+		quote, err := c.pricing.GetQuote(ctx, &pricing.GetQuoteInput{
+			ResourceType: pricing.ResourceVolume,
+			Action:       pricing.ActionResize,
+			ResourceInfo: info,
+		})
+		if err != nil {
+			return nil, err
+		}
+		if err := core.CheckPriceAboveMax(op, quote.OptimumPrice, in.MaxPrice); err != nil {
+			return nil, err
+		}
+
+		projectID, err := c.c.RequireProjectID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		req := transport.Request{
+			Operation: op,
+			Method:    http.MethodPut,
+			URL:       c.volumeURL("v2", []string{projectID, "volumes", in.VolumeID, "resize"}, nil),
+			Body:      body,
+			OK:        []int{202},
+			Once:      true,
+		}
+		if err := c.c.DoJSON(ctx, req, nil); err != nil {
+			if is4xxAPIError(err) {
+				return nil, err
+			}
+			return &ResizeVolumeOutput{Volume: current.Volume, QuotedAdjustment: quote.OptimumPrice}, fmt.Errorf("%w: %s: volume %s: call GetVolume to check its status: %w", ErrNotSettled, op, in.VolumeID, err)
+		}
+
+		if in.NoWait {
+			return &ResizeVolumeOutput{Volume: current.Volume, QuotedAdjustment: quote.OptimumPrice}, nil
+		}
+		settled, waitErr := c.waitVolumeResized(ctx, op, in.VolumeID, in.Size)
+		if settled == nil {
+			settled = &current.Volume
+		}
+		return &ResizeVolumeOutput{Volume: *settled, QuotedAdjustment: quote.OptimumPrice}, waitErr
+	})
 }
 
 // waitVolumeResized is ResizeVolume's post-resize wait unless NoWait is

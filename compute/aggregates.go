@@ -11,26 +11,30 @@ type ListServerSecurityGroupsOutput = core.List[ServerSecurityGroup]
 
 // ListServerSecurityGroups reads server security groups.
 func (c *Client) ListServerSecurityGroups(ctx context.Context, _ *ListServerSecurityGroupsInput) (out *ListServerSecurityGroupsOutput, err error) {
-	ctx, scope := serverOperationContext(ctx)
-	defer finishServerOperation(scope, "compute.ListServerSecurityGroups", &out, &err)
-	servers, err := walkComputePages(ctx, "compute.ListServerSecurityGroups", func(page int) (*ListServersOutput, error) { return c.ListServers(ctx, &ListServersInput{Page: page}) }, func(server Server) string { return server.UUID })
-	if err != nil {
-		return nil, err
-	}
-	items := make([]ServerSecurityGroup, 0)
-	for _, server := range servers {
-		if !validComputeChildren("compute.ListServerSecurityGroups", server.SecurityGroups, func(group ServerSecgroup) string { return group.UUID }) {
-			return nil, invalidServerResponse("compute.ListServerSecurityGroups", 200, nil)
+	var responseScope *serverResponseScope
+
+	return core.Scoped(ctx, "compute.ListServerSecurityGroups", func(ctx context.Context) (out *ListServerSecurityGroupsOutput, err error) {
+		ctx, scope := serverOperationContext(ctx)
+		responseScope = scope
+		servers, err := walkComputePages(ctx, "compute.ListServerSecurityGroups", func(page int) (*ListServersOutput, error) { return c.ListServers(ctx, &ListServersInput{Page: page}) }, func(server Server) string { return server.UUID })
+		if err != nil {
+			return nil, err
 		}
-		for _, secgroup := range server.SecurityGroups {
-			items = append(items, ServerSecurityGroup{
-				ServerID: server.UUID,
-				Name:     secgroup.Name,
-				UUID:     secgroup.UUID,
-			})
+		items := make([]ServerSecurityGroup, 0)
+		for _, server := range servers {
+			if !validComputeChildren("compute.ListServerSecurityGroups", server.SecurityGroups, func(group ServerSecgroup) string { return group.UUID }) {
+				return nil, invalidServerResponse("compute.ListServerSecurityGroups", 200, nil)
+			}
+			for _, secgroup := range server.SecurityGroups {
+				items = append(items, ServerSecurityGroup{
+					ServerID: server.UUID,
+					Name:     secgroup.Name,
+					UUID:     secgroup.UUID,
+				})
+			}
 		}
-	}
-	return &ListServerSecurityGroupsOutput{Items: items}, nil
+		return &ListServerSecurityGroupsOutput{Items: items}, nil
+	}, serverFinalizer[ListServerSecurityGroupsOutput](&responseScope, "compute.ListServerSecurityGroups"))
 }
 
 // ListServerGroupMembersOutput holds ServerGroupMembership items.
@@ -38,26 +42,30 @@ type ListServerGroupMembersOutput = core.List[ServerGroupMembership]
 
 // ListServerGroupMembers reads server group members.
 func (c *Client) ListServerGroupMembers(ctx context.Context, _ *ListServerGroupMembersInput) (out *ListServerGroupMembersOutput, err error) {
-	ctx, scope := serverOperationContext(ctx)
-	defer finishServerOperation(scope, "compute.ListServerGroupMembers", &out, &err)
-	groups, err := c.allServerGroups(ctx)
-	if err != nil {
-		return nil, err
-	}
-	items := make([]ServerGroupMembership, 0)
-	for _, group := range groups {
-		if !validComputeChildren("compute.ListServerGroupMembers", group.Servers, func(server ServerGroupMember) string { return server.UUID }) {
-			return nil, invalidServerResponse("compute.ListServerGroupMembers", 200, nil)
+	var responseScope *serverResponseScope
+
+	return core.Scoped(ctx, "compute.ListServerGroupMembers", func(ctx context.Context) (out *ListServerGroupMembersOutput, err error) {
+		ctx, scope := serverOperationContext(ctx)
+		responseScope = scope
+		groups, err := c.allServerGroups(ctx)
+		if err != nil {
+			return nil, err
 		}
-		for _, server := range group.Servers {
-			items = append(items, ServerGroupMembership{
-				ServerGroupID: group.UUID,
-				Name:          server.Name,
-				UUID:          server.UUID,
-			})
+		items := make([]ServerGroupMembership, 0)
+		for _, group := range groups {
+			if !validComputeChildren("compute.ListServerGroupMembers", group.Servers, func(server ServerGroupMember) string { return server.UUID }) {
+				return nil, invalidServerResponse("compute.ListServerGroupMembers", 200, nil)
+			}
+			for _, server := range group.Servers {
+				items = append(items, ServerGroupMembership{
+					ServerGroupID: group.UUID,
+					Name:          server.Name,
+					UUID:          server.UUID,
+				})
+			}
 		}
-	}
-	return &ListServerGroupMembersOutput{Items: items}, nil
+		return &ListServerGroupMembersOutput{Items: items}, nil
+	}, serverFinalizer[ListServerGroupMembersOutput](&responseScope, "compute.ListServerGroupMembers"))
 }
 
 func validComputeChildren[T any](op string, items []T, identity func(T) string) bool {

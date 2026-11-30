@@ -258,44 +258,46 @@ type DeleteSecurityGroupRuleOutput struct{}
 // DELETE is idempotent and keeps the transport's normal retries; a retry
 // that finds the rule already gone returns NotFound.
 func (c *Client) DeleteSecurityGroupRule(ctx context.Context, in *DeleteSecurityGroupRuleInput) (*DeleteSecurityGroupRuleOutput, error) {
-	const op = "network.DeleteSecurityGroupRule"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if err := core.CheckPathID(op, "SecurityGroupID", in.SecurityGroupID); err != nil {
-		return nil, err
-	}
-	if err := core.CheckPathID(op, "SecurityGroupRuleID", in.SecurityGroupRuleID); err != nil {
-		return nil, err
-	}
-
-	rules, err := c.ListSecurityGroupRules(ctx, &ListSecurityGroupRulesInput{SecurityGroupID: in.SecurityGroupID})
-	if err != nil {
-		return nil, err
-	}
-	found := false
-	for _, rule := range rules.Items {
-		if rule.ID == in.SecurityGroupRuleID {
-			found = true
-			break
+	return core.Scoped(ctx, "network.DeleteSecurityGroupRule", func(ctx context.Context) (*DeleteSecurityGroupRuleOutput, error) {
+		const op = "network.DeleteSecurityGroupRule"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
 		}
-	}
-	if !found {
-		return nil, fmt.Errorf("%w: %s: security group rule %s not found in security group %s", core.ErrNotFound, op, in.SecurityGroupRuleID, in.SecurityGroupID)
-	}
+		if err := core.CheckPathID(op, "SecurityGroupID", in.SecurityGroupID); err != nil {
+			return nil, err
+		}
+		if err := core.CheckPathID(op, "SecurityGroupRuleID", in.SecurityGroupRuleID); err != nil {
+			return nil, err
+		}
 
-	projectID, err := c.c.RequireProjectID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	req := transport.Request{
-		Operation: op,
-		Method:    http.MethodDelete,
-		URL:       c.networkURL([]string{projectID, "secgroups", in.SecurityGroupID, "secgroupRules", in.SecurityGroupRuleID}, nil),
-		OK:        []int{204},
-	}
-	if err := c.c.DoJSON(ctx, req, nil); err != nil {
-		return nil, err
-	}
-	return &DeleteSecurityGroupRuleOutput{}, nil
+		rules, err := c.ListSecurityGroupRules(ctx, &ListSecurityGroupRulesInput{SecurityGroupID: in.SecurityGroupID})
+		if err != nil {
+			return nil, err
+		}
+		found := false
+		for _, rule := range rules.Items {
+			if rule.ID == in.SecurityGroupRuleID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, fmt.Errorf("%w: %s: security group rule %s not found in security group %s", core.ErrNotFound, op, in.SecurityGroupRuleID, in.SecurityGroupID)
+		}
+
+		projectID, err := c.c.RequireProjectID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		req := transport.Request{
+			Operation: op,
+			Method:    http.MethodDelete,
+			URL:       c.networkURL([]string{projectID, "secgroups", in.SecurityGroupID, "secgroupRules", in.SecurityGroupRuleID}, nil),
+			OK:        []int{204},
+		}
+		if err := c.c.DoJSON(ctx, req, nil); err != nil {
+			return nil, err
+		}
+		return &DeleteSecurityGroupRuleOutput{}, nil
+	})
 }

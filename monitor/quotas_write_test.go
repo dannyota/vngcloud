@@ -685,7 +685,8 @@ func TestQuotaUnsettledRebindsAPIErrorWithoutLosingCauses(t *testing.T) {
 	snapshot := *original
 	custom := errors.New("safe test cause")
 	cause := errors.Join(original, custom, ErrQuotaChanged, context.Canceled)
-	err := quotaUnsettled("monitor.RenewSyntheticQuota", cause)
+	err := quotaPending("monitor.RenewSyntheticQuota", cause)
+	new(Client).finalizeQuota(nil, "synthetic", "monitor.RenewSyntheticQuota", &err, quotaWriteResult{}, nil)
 	var api *core.APIError
 	if !errors.As(err, &api) || api == original || api.Operation != "monitor.RenewSyntheticQuota" || api.Code != original.Code || api.StatusCode != original.StatusCode || api.Message != original.Message || api.Retryable != original.Retryable {
 		t.Fatalf("api=%+v err=%v", api, err)

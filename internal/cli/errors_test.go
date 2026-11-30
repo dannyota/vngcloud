@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"danny.vn/vngcloud/dns"
 	"danny.vn/vngcloud/iam"
 	"danny.vn/vngcloud/internal/core"
+	"danny.vn/vngcloud/internal/transport"
 	"danny.vn/vngcloud/loadbalancer"
 	"danny.vn/vngcloud/monitor"
 	"danny.vn/vngcloud/network"
@@ -1084,5 +1086,39 @@ func TestSettlementUncertaintyPrecedesNestedFailure(t *testing.T) {
 	err := errors.Join(vngcloud.ErrNotSettled, vngcloud.ErrFailed)
 	if got := classify(err).Code; got != "NotSettled" || exitCode(err) != 1 {
 		t.Fatalf("code=%s exit=%d", got, exitCode(err))
+	}
+}
+
+func TestCredentialLimitErrorMapping(t *testing.T) {
+	cause := &core.APIError{Operation: "monitor.test", Code: "InvalidResponse", Message: "credential observation failed; response withheld", Err: transport.ErrCredentialLimit}
+	for _, tc := range []struct {
+		err  error
+		code string
+	}{
+		{cause, "InvalidResponse"},
+		{errors.Join(monitor.ErrQuotaStatusIncomplete, cause), "QuotaStatusIncomplete"},
+		{errors.Join(core.ErrNotSettled, cause), "NotSettled"},
+	} {
+		if !errors.Is(tc.err, transport.ErrCredentialLimit) || classify(tc.err).Code != tc.code || exitCode(tc.err) != 1 {
+			t.Fatalf("error=%v envelope=%+v exit=%d", tc.err, classify(tc.err), exitCode(tc.err))
+		}
+	}
+}
+
+func TestCredentialLimitRealSDKErrorMapping(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("exhausted request reached transport")
+	}))
+	defer server.Close()
+	cfg, err := vngcloud.NewConfig(vngcloud.WithRegion("hcm-3"), vngcloud.WithProjectID("project-1"), vngcloud.WithServiceAccount(&vngcloud.ServiceAccountAuth{ClientID: "test", ClientSecret: vngcloud.Secret("test-secret")}), vngcloud.WithHTTPClient(server.Client()), vngcloud.WithEndpointOverrides(vngcloud.EndpointOverrides{VServer: server.URL, Portal: server.URL}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, scope := transport.WithCredentialScope(context.Background())
+	_, _ = scope.Observe(strings.Repeat("x", (1<<20)+1))
+	_, err = compute.New(cfg).GetServer(ctx, &compute.GetServerInput{ServerID: "server-1"})
+	var api *vngcloud.APIError
+	if !errors.Is(err, transport.ErrCredentialLimit) || !errors.As(err, &api) || api.Code != "InvalidResponse" || classify(err).Code != "InvalidResponse" || exitCode(err) != 1 {
+		t.Fatalf("error=%v envelope=%+v", err, classify(err))
 	}
 }

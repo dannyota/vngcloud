@@ -4,45 +4,72 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"net/url"
+	"slices"
 	"strings"
 
 	"danny.vn/vngcloud/internal/transport"
 )
+
+func (c *monitorReadCredentials) add(sent []string) bool {
+	for _, value := range sent {
+		if value == "" || slices.Contains(*c, value) {
+			continue
+		}
+		if len(*c) >= 1280 {
+			return false
+		}
+		*c = append(*c, value)
+	}
+	return true
+}
 
 type monitorPrivacy struct {
 	values      monitorReadCredentials
 	modelValues monitorReadCredentials
 	credentials monitorReadCredentials
 	exhausted   bool
+	ctx         context.Context
 }
 
 func monitorPrivateContext(ctx context.Context, values ...string) (context.Context, *monitorPrivacy) {
-	p := &monitorPrivacy{}
+	p := &monitorPrivacy{ctx: ctx}
 	p.add(values...)
-	return transport.WithCredentialObserver(ctx, func(value string) ([]string, error) {
-		p.add(value)
-		if !p.credentials.add([]string{value}) {
-			p.exhausted = true
-		}
-		if p.exhausted {
-			return nil, errors.New("monitor: credential safety limit exceeded")
-		}
-		return p.values, nil
-	}), p
+	return ctx, p
 }
 
 func (p *monitorPrivacy) add(values ...string) {
+	for _, value := range values {
+		if err := transport.AddRedaction(p.ctx, value); err != nil {
+			p.exhausted = true
+		}
+	}
 	if !p.values.add(values) || !p.modelValues.add(values) {
 		p.exhausted = true
 	}
 }
 
 func (p *monitorPrivacy) addCheckRequest(request CheckRequest) {
-	if !p.values.add(checkRequestSecrets(request)) || !p.modelValues.add(checkRequestCredentials(request)) {
+	secrets := checkRequestSecrets(request)
+	for _, value := range secrets {
+		if err := transport.AddRedaction(p.ctx, value); err != nil {
+			p.exhausted = true
+		}
+	}
+	if !p.values.add(secrets) || !p.modelValues.add(checkRequestCredentials(request)) {
 		p.exhausted = true
 	}
+}
+
+func (p *monitorPrivacy) snapshot() []string {
+	values, err := transport.Credentials(p.ctx)
+	credentialsOK := p.credentials.add(values)
+	valuesOK := p.values.add(values)
+	modeledOK := p.modelValues.add(values)
+	if err != nil || !credentialsOK || !valuesOK || !modeledOK {
+		p.exhausted = true
+	}
+	return append(slices.Clone(p.values), values...)
 }
 
 func channelSecrets(address string, headers []ChannelHeader, headerField, otp, ref string) []string {
