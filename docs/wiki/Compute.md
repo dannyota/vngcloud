@@ -172,8 +172,8 @@ family, platform, raw RAM, CPU, and flavor ID. `QuotedAt` is UTC completion time
 The default `MaxRequests` is 500, with range 1..2000. Catalog reads count too;
 preflight refuses the entire quote phase when distinct bodies cannot fit.
 Requests run serially at least 500 ms apart with a ten-minute child deadline.
-Shared authentication or project waits may outlast the deadline; cancellation
-stops work after the wait ends. Catalogs and successful quotes are reused only
+Shared authentication and project waits observe the caller's context, and
+the SDK checks it again after the wait. Catalogs and successful quotes are reused only
 within one invocation.
 
 Without `AllowPartial`, a failure returns nil output and the original error.

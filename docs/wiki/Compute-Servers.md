@@ -410,8 +410,10 @@ from that state; keep such a server's writes in its own tool.
 
 A malformed `ServerID` or `FlavorID`, an empty required field, or an
 invalid `MaxPrice` fails with `vngcloud.ErrInvalidInput` before any
-request, as does a `ResizeServer` call naming the server's current flavor
-or a `CreateServer` call naming an existing server's exact name. An
+request. A `ResizeServer` call naming the server's current flavor fails
+the same way after its `GetServer` read, and a `CreateServer` call naming
+an existing server's exact name after its `ListServers` read; neither sends
+the quote or the order. An
 unknown server fails with `vngcloud.IsNotFound(err) == true`.
 
 ```go
