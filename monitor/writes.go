@@ -125,7 +125,7 @@ type CreateCheckOutput struct {
 // decode. The caller lists checks and looks for its name before trying
 // again.
 func (c *Client) CreateCheck(ctx context.Context, in *CreateCheckInput) (out *CreateCheckOutput, err error) {
-	return core.Scoped(ctx, "monitor.CreateCheck", func(ctx context.Context) (out *CreateCheckOutput, err error) {
+	return core.Scoped(ctx, "monitor.CreateCheck", core.WriteScope, func(ctx context.Context) (out *CreateCheckOutput, err error) {
 		const op = "monitor.CreateCheck"
 		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err

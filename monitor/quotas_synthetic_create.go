@@ -286,7 +286,7 @@ func (c *Client) quoteSyntheticCreate(ctx context.Context, op string, t syntheti
 // Only Basic with 10 API tests and one location is live-verified.
 // MaxPrice and NoWait are ignored. The quote never sends an order.
 func (c *Client) QuoteCreateSyntheticQuota(ctx context.Context, in *CreateSyntheticQuotaInput) (finalOut *QuoteCreateSyntheticQuotaOutput, finalErr error) {
-	return core.Scoped(ctx, "monitor.QuoteCreateSyntheticQuota", func(ctx context.Context) (finalOut *QuoteCreateSyntheticQuotaOutput, finalErr error) {
+	return core.Scoped(ctx, "monitor.QuoteCreateSyntheticQuota", core.ReadScope, func(ctx context.Context) (finalOut *QuoteCreateSyntheticQuotaOutput, finalErr error) {
 		const op = "monitor.QuoteCreateSyntheticQuota"
 		if err := validateSyntheticCreate(op, in, false); err != nil {
 			return nil, err

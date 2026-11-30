@@ -30,7 +30,7 @@ func TestChildOutputFinalizationAfterCredentialExhaustion(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _ = scope.Observe(strings.Repeat("x", (1<<20)+1))
-	out, err := core.Scoped(ctx, "globalloadbalancer.CreatePool", func(context.Context) (*CreatePoolOutput, error) {
+	out, err := core.Scoped(ctx, "globalloadbalancer.CreatePool", core.WriteScope, func(context.Context) (*CreatePoolOutput, error) {
 		return &CreatePoolOutput{}, nil
 	})
 	var api *core.APIError

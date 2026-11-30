@@ -57,7 +57,7 @@ type ListServersOutput = core.PagedList[Server]
 func (c *Client) ListServers(ctx context.Context, in *ListServersInput) (out *ListServersOutput, err error) {
 	var responseScope *serverResponseScope
 
-	return core.Scoped(ctx, "compute.ListServers", func(ctx context.Context) (out *ListServersOutput, err error) {
+	return core.Scoped(ctx, "compute.ListServers", core.ReadScope, func(ctx context.Context) (out *ListServersOutput, err error) {
 		ctx, scope := serverOperationContext(ctx)
 		responseScope = scope
 		ctx, cancel := context.WithTimeout(ctx, serverReadBound)
@@ -92,7 +92,7 @@ type GetServerOutput struct {
 func (c *Client) GetServer(ctx context.Context, in *GetServerInput) (out *GetServerOutput, err error) {
 	var responseScope *serverResponseScope
 
-	return core.Scoped(ctx, "compute.GetServer", func(ctx context.Context) (out *GetServerOutput, err error) {
+	return core.Scoped(ctx, "compute.GetServer", core.ReadScope, func(ctx context.Context) (out *GetServerOutput, err error) {
 		ctx, scope := serverOperationContext(ctx)
 		responseScope = scope
 		ctx, cancel := context.WithTimeout(ctx, serverReadBound)
@@ -133,7 +133,7 @@ type ListSSHKeysOutput = core.PagedList[SSHKey]
 func (c *Client) ListSSHKeys(ctx context.Context, in *ListSSHKeysInput) (out *ListSSHKeysOutput, err error) {
 	var responseScope *serverResponseScope
 
-	return core.Scoped(ctx, "compute.ListSSHKeys", func(ctx context.Context) (out *ListSSHKeysOutput, err error) {
+	return core.Scoped(ctx, "compute.ListSSHKeys", core.ReadScope, func(ctx context.Context) (out *ListSSHKeysOutput, err error) {
 		ctx, scope := serverOperationContext(ctx)
 		responseScope = scope
 		projectID, err := c.c.RequireProjectID(ctx)
@@ -181,7 +181,7 @@ type GetSSHKeyOutput struct {
 func (c *Client) GetSSHKey(ctx context.Context, in *GetSSHKeyInput) (out *GetSSHKeyOutput, err error) {
 	var responseScope *serverResponseScope
 
-	return core.Scoped(ctx, "compute.GetSSHKey", func(ctx context.Context) (out *GetSSHKeyOutput, err error) {
+	return core.Scoped(ctx, "compute.GetSSHKey", core.ReadScope, func(ctx context.Context) (out *GetSSHKeyOutput, err error) {
 		ctx, scope := serverOperationContext(ctx)
 		responseScope = scope
 		const op = "compute.GetSSHKey"
@@ -220,7 +220,7 @@ type ListServerGroupsOutput = core.PagedList[ServerGroup]
 func (c *Client) ListServerGroups(ctx context.Context, in *ListServerGroupsInput) (out *ListServerGroupsOutput, err error) {
 	var responseScope *serverResponseScope
 
-	return core.Scoped(ctx, "compute.ListServerGroups", func(ctx context.Context) (out *ListServerGroupsOutput, err error) {
+	return core.Scoped(ctx, "compute.ListServerGroups", core.ReadScope, func(ctx context.Context) (out *ListServerGroupsOutput, err error) {
 		ctx, scope := serverOperationContext(ctx)
 		responseScope = scope
 		projectID, err := c.c.RequireProjectID(ctx)

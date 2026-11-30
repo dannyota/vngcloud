@@ -107,7 +107,7 @@ type CreateSecurityGroupOutput struct {
 // wait's bound runs out, or a read or a sleep in that wait fails, such as
 // from a canceled ctx, the returned error wraps ErrFailed or ErrNotSettled.
 func (c *Client) CreateSecurityGroup(ctx context.Context, in *CreateSecurityGroupInput) (*CreateSecurityGroupOutput, error) {
-	return core.Scoped(ctx, "network.CreateSecurityGroup", func(ctx context.Context) (*CreateSecurityGroupOutput, error) {
+	return core.Scoped(ctx, "network.CreateSecurityGroup", core.WriteScope, func(ctx context.Context) (*CreateSecurityGroupOutput, error) {
 		const op = "network.CreateSecurityGroup"
 		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err
@@ -200,7 +200,7 @@ type UpdateSecurityGroupOutput struct {
 // error wraps ErrNotSettled and the Output falls back to the fields the PUT
 // itself sent.
 func (c *Client) UpdateSecurityGroup(ctx context.Context, in *UpdateSecurityGroupInput) (*UpdateSecurityGroupOutput, error) {
-	return core.Scoped(ctx, "network.UpdateSecurityGroup", func(ctx context.Context) (*UpdateSecurityGroupOutput, error) {
+	return core.Scoped(ctx, "network.UpdateSecurityGroup", core.WriteScope, func(ctx context.Context) (*UpdateSecurityGroupOutput, error) {
 		const op = "network.UpdateSecurityGroup"
 		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err
@@ -281,7 +281,7 @@ type DeleteSecurityGroupOutput struct{}
 // normal retries; a retry that finds the group already gone returns
 // NotFound.
 func (c *Client) DeleteSecurityGroup(ctx context.Context, in *DeleteSecurityGroupInput) (*DeleteSecurityGroupOutput, error) {
-	return core.Scoped(ctx, "network.DeleteSecurityGroup", func(ctx context.Context) (*DeleteSecurityGroupOutput, error) {
+	return core.Scoped(ctx, "network.DeleteSecurityGroup", core.WriteScope, func(ctx context.Context) (*DeleteSecurityGroupOutput, error) {
 		const op = "network.DeleteSecurityGroup"
 		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err

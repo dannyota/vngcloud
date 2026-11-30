@@ -61,7 +61,7 @@ type SyntheticPackage struct {
 // ListSyntheticPackages keeps class option identifiers separate from v1
 // package identifiers. No relationship between these catalogs is evidenced.
 func (c *Client) ListSyntheticPackages(ctx context.Context, _ *ListSyntheticPackagesInput) (finalOut *ListSyntheticPackagesOutput, finalErr error) {
-	return core.Scoped(ctx, "monitor.ListSyntheticPackages", func(ctx context.Context) (finalOut *ListSyntheticPackagesOutput, finalErr error) {
+	return core.Scoped(ctx, "monitor.ListSyntheticPackages", core.ReadScope, func(ctx context.Context) (finalOut *ListSyntheticPackagesOutput, finalErr error) {
 		const op = "monitor.ListSyntheticPackages"
 		var credentials monitorReadCredentials
 		// Count sanitized bodies, which can expand when JSON escapes strings.

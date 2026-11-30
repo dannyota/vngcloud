@@ -13,7 +13,7 @@ import (
 // balancer's only pool, then waits for exact read-back. See
 // docs/design/glb-pool.md.
 func (c *Client) CreateListener(ctx context.Context, in *CreateListenerInput) (settlementResult *CreateListenerOutput, settlementErr error) {
-	return core.Scoped(ctx, "globalloadbalancer.CreateListener", func(ctx context.Context) (settlementResult *CreateListenerOutput, settlementErr error) {
+	return core.Scoped(ctx, "globalloadbalancer.CreateListener", core.WriteScope, func(ctx context.Context) (settlementResult *CreateListenerOutput, settlementErr error) {
 		r := c.newRun("globalloadbalancer.CreateListener")
 		out, err := c.createListener(ctx, r, in)
 		return out, settlementContext("globalloadbalancer.CreateListener", err)

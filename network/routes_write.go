@@ -190,7 +190,7 @@ type AddRouteOutput struct {
 // itself is sent, it is not resent on a rerun; AddRoute simply reads the
 // table again from the start.
 func (c *Client) AddRoute(ctx context.Context, in *AddRouteInput) (out *AddRouteOutput, err error) {
-	return core.Scoped(ctx, "network.AddRoute", func(ctx context.Context) (out *AddRouteOutput, err error) {
+	return core.Scoped(ctx, "network.AddRoute", core.WriteScope, func(ctx context.Context) (out *AddRouteOutput, err error) {
 
 		const op = "network.AddRoute"
 		if err := core.CheckRequired(op, in); err != nil {
@@ -271,7 +271,7 @@ type RemoveRouteOutput struct {
 // as AddRoute does; see its doc comment for the wait, the confirm, and
 // rerun safety.
 func (c *Client) RemoveRoute(ctx context.Context, in *RemoveRouteInput) (out *RemoveRouteOutput, err error) {
-	return core.Scoped(ctx, "network.RemoveRoute", func(ctx context.Context) (out *RemoveRouteOutput, err error) {
+	return core.Scoped(ctx, "network.RemoveRoute", core.WriteScope, func(ctx context.Context) (out *RemoveRouteOutput, err error) {
 
 		const op = "network.RemoveRoute"
 		if err := core.CheckRequired(op, in); err != nil {

@@ -136,7 +136,7 @@ func (c *Client) prepareNotificationCreate(ctx context.Context, op string, in *C
 // QuoteCreateNotificationQuota estimates an Email or SMS quota order for one month.
 // MaxPrice and NoWait do not affect the estimate or authorize an order.
 func (c *Client) QuoteCreateNotificationQuota(ctx context.Context, in *CreateNotificationQuotaInput) (finalOut *QuoteCreateNotificationQuotaOutput, finalErr error) {
-	return core.Scoped(ctx, "monitor.QuoteCreateNotificationQuota", func(ctx context.Context) (finalOut *QuoteCreateNotificationQuotaOutput, finalErr error) {
+	return core.Scoped(ctx, "monitor.QuoteCreateNotificationQuota", core.ReadScope, func(ctx context.Context) (finalOut *QuoteCreateNotificationQuotaOutput, finalErr error) {
 		const op = "monitor.QuoteCreateNotificationQuota"
 		var credentials monitorReadCredentials
 		terms, err := c.prepareNotificationCreate(ctx, op, in, &credentials)

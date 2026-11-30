@@ -62,7 +62,7 @@ func buildResizeVolumeBody(op string, in *ResizeVolumeInput, current Volume) (re
 // ignores Input.MaxPrice and Input.NoWait, which govern only an actual
 // resize.
 func (c *Client) QuoteResizeVolume(ctx context.Context, in *ResizeVolumeInput) (*pricing.GetQuoteOutput, error) {
-	return core.Scoped(ctx, "volume.QuoteResizeVolume", func(ctx context.Context) (*pricing.GetQuoteOutput, error) {
+	return core.Scoped(ctx, "volume.QuoteResizeVolume", core.ReadScope, func(ctx context.Context) (*pricing.GetQuoteOutput, error) {
 		const op = "volume.QuoteResizeVolume"
 		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err
@@ -130,7 +130,7 @@ type ResizeVolumeOutput struct {
 // volume attached must still be grown separately; ResizeVolume only grows
 // the block device.
 func (c *Client) ResizeVolume(ctx context.Context, in *ResizeVolumeInput) (*ResizeVolumeOutput, error) {
-	return core.Scoped(ctx, "volume.ResizeVolume", func(ctx context.Context) (*ResizeVolumeOutput, error) {
+	return core.Scoped(ctx, "volume.ResizeVolume", core.WriteScope, func(ctx context.Context) (*ResizeVolumeOutput, error) {
 		const op = "volume.ResizeVolume"
 		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err

@@ -58,7 +58,7 @@ func buildResizeServerBody(op string, in *ResizeServerInput) (resizeServerBody, 
 // with ActionResize. It ignores Input.MaxPrice and Input.NoWait, which
 // govern only an actual resize.
 func (c *Client) QuoteResizeServer(ctx context.Context, in *ResizeServerInput) (*pricing.GetQuoteOutput, error) {
-	return core.Scoped(ctx, "compute.QuoteResizeServer", func(ctx context.Context) (*pricing.GetQuoteOutput, error) {
+	return core.Scoped(ctx, "compute.QuoteResizeServer", core.ReadScope, func(ctx context.Context) (*pricing.GetQuoteOutput, error) {
 		const op = "compute.QuoteResizeServer"
 		body, err := buildResizeServerBody(op, in)
 		if err != nil {
@@ -115,7 +115,7 @@ type ResizeServerOutput struct {
 func (c *Client) ResizeServer(ctx context.Context, in *ResizeServerInput) (out *ResizeServerOutput, err error) {
 	var responseScope *serverResponseScope
 
-	return core.Scoped(ctx, "compute.ResizeServer", func(ctx context.Context) (out *ResizeServerOutput, err error) {
+	return core.Scoped(ctx, "compute.ResizeServer", core.WriteScope, func(ctx context.Context) (out *ResizeServerOutput, err error) {
 		ctx, scope := serverOperationContext(ctx)
 		responseScope = scope
 		const op = "compute.ResizeServer"

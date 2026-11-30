@@ -327,7 +327,7 @@ type AddNetworkACLRuleOutput struct {
 // it is not resent on a rerun; AddNetworkACLRule simply reads the ACL again
 // from the start.
 func (c *Client) AddNetworkACLRule(ctx context.Context, in *AddNetworkACLRuleInput) (*AddNetworkACLRuleOutput, error) {
-	return core.Scoped(ctx, "network.AddNetworkACLRule", func(ctx context.Context) (*AddNetworkACLRuleOutput, error) {
+	return core.Scoped(ctx, "network.AddNetworkACLRule", core.WriteScope, func(ctx context.Context) (*AddNetworkACLRuleOutput, error) {
 		const op = "network.AddNetworkACLRule"
 		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err
@@ -430,7 +430,7 @@ type RemoveNetworkACLRuleOutput struct {
 // waits and confirms exactly as AddNetworkACLRule does; see its doc
 // comment for the wait, the confirm, and rerun safety.
 func (c *Client) RemoveNetworkACLRule(ctx context.Context, in *RemoveNetworkACLRuleInput) (*RemoveNetworkACLRuleOutput, error) {
-	return core.Scoped(ctx, "network.RemoveNetworkACLRule", func(ctx context.Context) (*RemoveNetworkACLRuleOutput, error) {
+	return core.Scoped(ctx, "network.RemoveNetworkACLRule", core.WriteScope, func(ctx context.Context) (*RemoveNetworkACLRuleOutput, error) {
 		const op = "network.RemoveNetworkACLRule"
 		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err

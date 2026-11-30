@@ -59,7 +59,7 @@ type StartServerOutput struct {
 func (c *Client) StartServer(ctx context.Context, in *StartServerInput) (*StartServerOutput, error) {
 	var responseScope *serverResponseScope
 
-	return core.Scoped(ctx, "compute.StartServer", func(ctx context.Context) (*StartServerOutput, error) {
+	return core.Scoped(ctx, "compute.StartServer", core.WriteScope, func(ctx context.Context) (*StartServerOutput, error) {
 		ctx, responseScope = serverOperationContext(ctx)
 
 		const op = "compute.StartServer"
@@ -90,7 +90,7 @@ type StopServerOutput struct {
 func (c *Client) StopServer(ctx context.Context, in *StopServerInput) (out *StopServerOutput, err error) {
 	var responseScope *serverResponseScope
 
-	return core.Scoped(ctx, "compute.StopServer", func(ctx context.Context) (out *StopServerOutput, err error) {
+	return core.Scoped(ctx, "compute.StopServer", core.WriteScope, func(ctx context.Context) (out *StopServerOutput, err error) {
 		ctx, scope := serverOperationContext(ctx)
 		responseScope = scope
 		const op = "compute.StopServer"
@@ -188,7 +188,7 @@ type RebootServerOutput struct {
 func (c *Client) RebootServer(ctx context.Context, in *RebootServerInput) (out *RebootServerOutput, err error) {
 	var responseScope *serverResponseScope
 
-	return core.Scoped(ctx, "compute.RebootServer", func(ctx context.Context) (out *RebootServerOutput, err error) {
+	return core.Scoped(ctx, "compute.RebootServer", core.WriteScope, func(ctx context.Context) (out *RebootServerOutput, err error) {
 		ctx, scope := serverOperationContext(ctx)
 		responseScope = scope
 		const op = "compute.RebootServer"
@@ -263,7 +263,7 @@ type RenameServerOutput struct {
 func (c *Client) RenameServer(ctx context.Context, in *RenameServerInput) (out *RenameServerOutput, err error) {
 	var responseScope *serverResponseScope
 
-	return core.Scoped(ctx, "compute.RenameServer", func(ctx context.Context) (out *RenameServerOutput, err error) {
+	return core.Scoped(ctx, "compute.RenameServer", core.WriteScope, func(ctx context.Context) (out *RenameServerOutput, err error) {
 		ctx, scope := serverOperationContext(ctx)
 		responseScope = scope
 		const op = "compute.RenameServer"

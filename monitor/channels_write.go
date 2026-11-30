@@ -131,7 +131,7 @@ type CreateChannelOutput struct {
 // CreateChannel validates a supplied OTP and creates a notification channel.
 // After an uncertain result, read channels before deciding whether to create again.
 func (c *Client) CreateChannel(ctx context.Context, in *CreateChannelInput) (out *CreateChannelOutput, err error) {
-	return core.Scoped(ctx, "monitor.CreateChannel", func(ctx context.Context) (out *CreateChannelOutput, err error) {
+	return core.Scoped(ctx, "monitor.CreateChannel", core.WriteScope, func(ctx context.Context) (out *CreateChannelOutput, err error) {
 		const op = "monitor.CreateChannel"
 		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err
@@ -256,7 +256,7 @@ type UpdateChannelOutput struct {
 // UpdateChannel reads the channel and merges set fields into its full body.
 // A PUT carrying an OTP code is sent once. Confirm uncertain writes with reads.
 func (c *Client) UpdateChannel(ctx context.Context, in *UpdateChannelInput) (out *UpdateChannelOutput, err error) {
-	return core.Scoped(ctx, "monitor.UpdateChannel", func(ctx context.Context) (out *UpdateChannelOutput, err error) {
+	return core.Scoped(ctx, "monitor.UpdateChannel", core.WriteScope, func(ctx context.Context) (out *UpdateChannelOutput, err error) {
 		const op = "monitor.UpdateChannel"
 		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err

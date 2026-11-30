@@ -164,7 +164,7 @@ type GetNetworkACLOutput struct {
 // GetNetworkACL requires matching identity and explicit guard state.
 // A server failure becomes NotFound only after a complete inventory.
 func (c *Client) GetNetworkACL(ctx context.Context, in *GetNetworkACLInput) (*GetNetworkACLOutput, error) {
-	return core.Scoped(ctx, "network.GetNetworkACL", func(ctx context.Context) (*GetNetworkACLOutput, error) {
+	return core.Scoped(ctx, "network.GetNetworkACL", core.ReadScope, func(ctx context.Context) (*GetNetworkACLOutput, error) {
 		const op = "network.GetNetworkACL"
 		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err
@@ -323,7 +323,7 @@ type DeleteNetworkACLOutput struct{}
 // returns the original 500 unchanged, and waiting out the busy window
 // before calling DeleteNetworkACL again succeeds.
 func (c *Client) DeleteNetworkACL(ctx context.Context, in *DeleteNetworkACLInput) (*DeleteNetworkACLOutput, error) {
-	return core.Scoped(ctx, "network.DeleteNetworkACL", func(ctx context.Context) (*DeleteNetworkACLOutput, error) {
+	return core.Scoped(ctx, "network.DeleteNetworkACL", core.WriteScope, func(ctx context.Context) (*DeleteNetworkACLOutput, error) {
 		const op = "network.DeleteNetworkACL"
 		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err

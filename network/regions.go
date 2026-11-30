@@ -11,7 +11,7 @@ import (
 
 // ListVNetworkRegions reads v network regions.
 func (c *Client) ListVNetworkRegions(ctx context.Context, _ *ListVNetworkRegionsInput) (*ListVNetworkRegionsOutput, error) {
-	return core.Scoped(ctx, "network.ListVNetworkRegions", func(ctx context.Context) (*ListVNetworkRegionsOutput, error) {
+	return core.Scoped(ctx, "network.ListVNetworkRegions", core.ReadScope, func(ctx context.Context) (*ListVNetworkRegionsOutput, error) {
 		bases := uniqueNonEmptyStrings([]string{
 			vnetEndpoints{c: c}.Endpoint(routes.ProductVNet),
 		})

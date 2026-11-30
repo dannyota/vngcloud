@@ -13,7 +13,7 @@ type ListServerSecurityGroupsOutput = core.List[ServerSecurityGroup]
 func (c *Client) ListServerSecurityGroups(ctx context.Context, _ *ListServerSecurityGroupsInput) (out *ListServerSecurityGroupsOutput, err error) {
 	var responseScope *serverResponseScope
 
-	return core.Scoped(ctx, "compute.ListServerSecurityGroups", func(ctx context.Context) (out *ListServerSecurityGroupsOutput, err error) {
+	return core.Scoped(ctx, "compute.ListServerSecurityGroups", core.ReadScope, func(ctx context.Context) (out *ListServerSecurityGroupsOutput, err error) {
 		ctx, scope := serverOperationContext(ctx)
 		responseScope = scope
 		servers, err := walkComputePages(ctx, "compute.ListServerSecurityGroups", func(page int) (*ListServersOutput, error) { return c.ListServers(ctx, &ListServersInput{Page: page}) }, func(server Server) string { return server.UUID })
@@ -44,7 +44,7 @@ type ListServerGroupMembersOutput = core.List[ServerGroupMembership]
 func (c *Client) ListServerGroupMembers(ctx context.Context, _ *ListServerGroupMembersInput) (out *ListServerGroupMembersOutput, err error) {
 	var responseScope *serverResponseScope
 
-	return core.Scoped(ctx, "compute.ListServerGroupMembers", func(ctx context.Context) (out *ListServerGroupMembersOutput, err error) {
+	return core.Scoped(ctx, "compute.ListServerGroupMembers", core.ReadScope, func(ctx context.Context) (out *ListServerGroupMembersOutput, err error) {
 		ctx, scope := serverOperationContext(ctx)
 		responseScope = scope
 		groups, err := c.allServerGroups(ctx)

@@ -17,16 +17,17 @@ type credentialScopeKey struct{}
 
 // CredentialScope retains bounded credentials for an operation.
 type CredentialScope struct {
-	mu              sync.Mutex
-	values          []string
-	seen            map[string]struct{}
-	bytes           int
-	exhausted       bool
-	mutationSent    bool
-	redactions      []string
-	redactionSeen   map[string]struct{}
-	redactionBytes  int
-	redactionFailed bool
+	mu               sync.Mutex
+	values           []string
+	seen             map[string]struct{}
+	bytes            int
+	exhausted        bool
+	mutationSent     bool
+	captureForbidden bool
+	redactions       []string
+	redactionSeen    map[string]struct{}
+	redactionBytes   int
+	redactionFailed  bool
 }
 
 // WithCredentialScope creates or inherits an operation scope.
@@ -93,6 +94,19 @@ func Credentials(ctx context.Context) ([]string, error) {
 // ContextWithCredentialScope attaches a retained scope to an operation.
 func ContextWithCredentialScope(ctx context.Context, scope *CredentialScope) context.Context {
 	return context.WithValue(ctx, credentialScopeKey{}, scope)
+}
+
+// ForbidCapture records that a scope can perform a write.
+func (s *CredentialScope) ForbidCapture() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.captureForbidden = true
+}
+
+func (s *CredentialScope) captureAllowed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.captureForbidden && !s.mutationSent && !s.exhausted && !s.redactionFailed
 }
 
 // RestoreMutationEvidence retains a previously observed possible mutation.

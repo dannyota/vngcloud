@@ -155,7 +155,7 @@ func (o *endpointOp) quote(ctx context.Context, s *endpointSpec) (float64, error
 // QuoteCreateEndpoint reads a fresh monthly VND quote for one Gateway
 // endpoint. It creates nothing and ignores MaxPrice.
 func (c *Client) QuoteCreateEndpoint(ctx context.Context, in *CreateEndpointInput) (out *QuoteCreateEndpointOutput, err error) {
-	return core.Scoped(ctx, "network.QuoteCreateEndpoint", func(ctx context.Context) (out *QuoteCreateEndpointOutput, err error) {
+	return core.Scoped(ctx, "network.QuoteCreateEndpoint", core.ReadScope, func(ctx context.Context) (out *QuoteCreateEndpointOutput, err error) {
 		const op = "network.QuoteCreateEndpoint"
 		if err := checkEndpointCreateInput(op, in); err != nil {
 			return nil, err
@@ -177,7 +177,7 @@ func (c *Client) QuoteCreateEndpoint(ctx context.Context, in *CreateEndpointInpu
 // and waits for ACTIVE. It requests auto-renew off but reads no billing state.
 // The quote cap is not a server price lock.
 func (c *Client) CreateEndpoint(ctx context.Context, in *CreateEndpointInput) (out *CreateEndpointOutput, err error) {
-	return core.Scoped(ctx, "network.CreateEndpoint", func(ctx context.Context) (out *CreateEndpointOutput, err error) {
+	return core.Scoped(ctx, "network.CreateEndpoint", core.WriteScope, func(ctx context.Context) (out *CreateEndpointOutput, err error) {
 		const op = "network.CreateEndpoint"
 		if err := checkEndpointCreateInput(op, in); err != nil {
 			return nil, err
@@ -263,7 +263,7 @@ func (o *endpointOp) preflightDelete(rows []endpointRow, in *DeleteEndpointInput
 // endpoint a cluster uses breaks that cluster's private access, and deletion
 // promises no refund.
 func (c *Client) DeleteEndpoint(ctx context.Context, in *DeleteEndpointInput) (out *DeleteEndpointOutput, err error) {
-	return core.Scoped(ctx, "network.DeleteEndpoint", func(ctx context.Context) (out *DeleteEndpointOutput, err error) {
+	return core.Scoped(ctx, "network.DeleteEndpoint", core.WriteScope, func(ctx context.Context) (out *DeleteEndpointOutput, err error) {
 		const op = "network.DeleteEndpoint"
 		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err

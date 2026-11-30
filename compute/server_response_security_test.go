@@ -189,7 +189,7 @@ func TestServerWaitCredentialExhaustionWithholdsRetainedOutput(t *testing.T) {
 		}
 		_, _ = w.Write([]byte(`{"data":{"uuid":"server-1","status":"CREATING"}}`))
 	}), 0)
-	out, err := core.Scoped(context.Background(), "compute.CreateServer", func(ctx context.Context) (*Server, error) {
+	out, err := core.Scoped(context.Background(), "compute.CreateServer", core.WriteScope, func(ctx context.Context) (*Server, error) {
 		return c.waitServerActive(ctx, "compute.CreateServer", "server-1")
 	})
 	assertNoUnsafeServerOutput(t, out, err)

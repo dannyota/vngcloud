@@ -115,7 +115,7 @@ func buildCreateVolumeBody(op string, in *CreateVolumeInput) (createVolumeBody, 
 // CreateVolumeInput). It ignores Input.MaxPrice and Input.NoWait, which
 // govern only an actual create.
 func (c *Client) QuoteCreateVolume(ctx context.Context, in *CreateVolumeInput) (*pricing.GetQuoteOutput, error) {
-	return core.Scoped(ctx, "volume.QuoteCreateVolume", func(ctx context.Context) (*pricing.GetQuoteOutput, error) {
+	return core.Scoped(ctx, "volume.QuoteCreateVolume", core.ReadScope, func(ctx context.Context) (*pricing.GetQuoteOutput, error) {
 		const op = "volume.QuoteCreateVolume"
 		info, err := buildVolumeQuoteInfo(op, in)
 		if err != nil {
@@ -186,7 +186,7 @@ type createVolumeResponse struct {
 // and returns at once with Output.Volume holding only the new UUID and
 // Input.Name.
 func (c *Client) CreateVolume(ctx context.Context, in *CreateVolumeInput) (*CreateVolumeOutput, error) {
-	return core.Scoped(ctx, "volume.CreateVolume", func(ctx context.Context) (*CreateVolumeOutput, error) {
+	return core.Scoped(ctx, "volume.CreateVolume", core.WriteScope, func(ctx context.Context) (*CreateVolumeOutput, error) {
 		const op = "volume.CreateVolume"
 		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err

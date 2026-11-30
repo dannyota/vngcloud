@@ -59,7 +59,7 @@ type SendChannelOTPOutput struct {
 // SendChannelOTP messages Address with a code and returns its reference and expiry.
 // Webhook needs no OTP and is refused before any request.
 func (c *Client) SendChannelOTP(ctx context.Context, in *SendChannelOTPInput) (out *SendChannelOTPOutput, err error) {
-	return core.Scoped(ctx, "monitor.SendChannelOTP", func(ctx context.Context) (out *SendChannelOTPOutput, err error) {
+	return core.Scoped(ctx, "monitor.SendChannelOTP", core.WriteScope, func(ctx context.Context) (out *SendChannelOTPOutput, err error) {
 		const op = "monitor.SendChannelOTP"
 		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err

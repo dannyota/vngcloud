@@ -258,7 +258,7 @@ type DeleteSecurityGroupRuleOutput struct{}
 // DELETE is idempotent and keeps the transport's normal retries; a retry
 // that finds the rule already gone returns NotFound.
 func (c *Client) DeleteSecurityGroupRule(ctx context.Context, in *DeleteSecurityGroupRuleInput) (*DeleteSecurityGroupRuleOutput, error) {
-	return core.Scoped(ctx, "network.DeleteSecurityGroupRule", func(ctx context.Context) (*DeleteSecurityGroupRuleOutput, error) {
+	return core.Scoped(ctx, "network.DeleteSecurityGroupRule", core.WriteScope, func(ctx context.Context) (*DeleteSecurityGroupRuleOutput, error) {
 		const op = "network.DeleteSecurityGroupRule"
 		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err

@@ -9,7 +9,7 @@ import (
 
 // ListSubnets reads subnets.
 func (c *Client) ListSubnets(ctx context.Context, _ *ListSubnetsInput) (*ListSubnetsOutput, error) {
-	return core.Scoped(ctx, "network.ListSubnets", func(ctx context.Context) (*ListSubnetsOutput, error) {
+	return core.Scoped(ctx, "network.ListSubnets", core.ReadScope, func(ctx context.Context) (*ListSubnetsOutput, error) {
 		vpcs, err := c.ListVPCs(ctx, nil)
 		if err != nil {
 			return nil, err

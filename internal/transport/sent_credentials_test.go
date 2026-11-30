@@ -467,7 +467,7 @@ func TestSentCredentialsResetEachCall(t *testing.T) {
 	}
 }
 
-func TestCredentialScopeAcrossCallsProtectsErrorsAndCaptures(t *testing.T) {
+func TestCredentialScopeAcrossCallsProtectsErrorsAndWithholdsCaptures(t *testing.T) {
 	var sends int
 	var captures []Capture
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -485,15 +485,14 @@ func TestCredentialScopeAcrossCallsProtectsErrorsAndCaptures(t *testing.T) {
 	if err := client.DoJSON(ctx, Request{URL: srv.URL}, nil); err != nil {
 		t.Fatal(err)
 	}
-	// Force a distinct credential on the second SDK call.
 	client.token = &Token{}
 	err := client.DoJSON(ctx, Request{URL: srv.URL}, nil)
 	var api *APIError
 	if !errors.As(err, &api) || api.StatusCode != 403 {
 		t.Fatalf("error=%v", err)
 	}
-	if strings.Contains(api.Code, "synthetic-token-") || strings.Contains(api.Message, "synthetic-token-") || len(captures) != 2 {
-		t.Fatal("operation credential escaped redaction or captures were lost")
+	if strings.Contains(api.Code, "synthetic-token-") || strings.Contains(api.Message, "synthetic-token-") || len(captures) != 0 {
+		t.Fatal("operation credential escaped redaction or capture was not withheld")
 	}
 	for _, capture := range captures {
 		if strings.Contains(string(capture.Body), "synthetic-token-") {
@@ -514,5 +513,18 @@ func TestCredentialScopeDoesNotMutateRequestRedactions(t *testing.T) {
 	}
 	if !slices.Equal(redact[:cap(redact)], []string{"synthetic-explicit-secret", "", "", ""}) {
 		t.Fatal("observer changed caller-owned redactions")
+	}
+}
+
+func TestUnscopedReadStillCaptures(t *testing.T) {
+	var captures []Capture
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"value":"safe"}`)) }))
+	defer server.Close()
+	client := New(Config{HTTPClient: server.Client(), Capture: func(c Capture) { captures = append(captures, c) }})
+	if err := client.DoJSON(context.Background(), Request{Operation: "test.Read", Method: http.MethodGet, URL: server.URL}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(captures) != 1 || captures[0].Operation != "test.Read" {
+		t.Fatalf("captures=%v", captures)
 	}
 }

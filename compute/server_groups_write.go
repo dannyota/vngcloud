@@ -243,7 +243,7 @@ type DeleteServerGroupOutput struct{}
 func (c *Client) DeleteServerGroup(ctx context.Context, in *DeleteServerGroupInput) (*DeleteServerGroupOutput, error) {
 	var responseScope *serverResponseScope
 
-	return core.Scoped(ctx, "compute.DeleteServerGroup", func(ctx context.Context) (*DeleteServerGroupOutput, error) {
+	return core.Scoped(ctx, "compute.DeleteServerGroup", core.WriteScope, func(ctx context.Context) (*DeleteServerGroupOutput, error) {
 		ctx, responseScope = serverOperationContext(ctx)
 
 		const op = "compute.DeleteServerGroup"

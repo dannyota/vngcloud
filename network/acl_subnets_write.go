@@ -68,7 +68,7 @@ type AssociateNetworkACLSubnetOutput struct {
 // and call again; this SDK never retries automatically, since the caller,
 // not the SDK, must decide whether that next write is itself idempotent.
 func (c *Client) AssociateNetworkACLSubnet(ctx context.Context, in *AssociateNetworkACLSubnetInput) (*AssociateNetworkACLSubnetOutput, error) {
-	return core.Scoped(ctx, "network.AssociateNetworkACLSubnet", func(ctx context.Context) (*AssociateNetworkACLSubnetOutput, error) {
+	return core.Scoped(ctx, "network.AssociateNetworkACLSubnet", core.WriteScope, func(ctx context.Context) (*AssociateNetworkACLSubnetOutput, error) {
 		const op = "network.AssociateNetworkACLSubnet"
 		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err
@@ -144,7 +144,7 @@ type DisassociateNetworkACLSubnetOutput struct {
 // Status does not show and which can make the very next write to this ACL
 // return ErrBusy.
 func (c *Client) DisassociateNetworkACLSubnet(ctx context.Context, in *DisassociateNetworkACLSubnetInput) (*DisassociateNetworkACLSubnetOutput, error) {
-	return core.Scoped(ctx, "network.DisassociateNetworkACLSubnet", func(ctx context.Context) (*DisassociateNetworkACLSubnetOutput, error) {
+	return core.Scoped(ctx, "network.DisassociateNetworkACLSubnet", core.WriteScope, func(ctx context.Context) (*DisassociateNetworkACLSubnetOutput, error) {
 		const op = "network.DisassociateNetworkACLSubnet"
 		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err

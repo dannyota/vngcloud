@@ -561,7 +561,7 @@ func (c *Client) send(ctx context.Context, req Request, client *http.Client) (in
 		if req.discoveryErrorStatus && !containsStatus(req.OK, resp.StatusCode) {
 			respBody = nil
 		}
-		c.captureResponse(req, resp.StatusCode, respBody)
+		c.captureResponse(ctx, req, resp.StatusCode, respBody)
 		return resp.StatusCode, resp.Header.Get("Content-Type"), respBody, sentToken, nil
 	}
 
@@ -587,8 +587,11 @@ func isDialError(err error) bool {
 	return errors.As(err, &opErr) && opErr.Op == "dial"
 }
 
-func (c *Client) captureResponse(req Request, statusCode int, body []byte) {
+func (c *Client) captureResponse(ctx context.Context, req Request, statusCode int, body []byte) {
 	if c.capture == nil || req.Sensitive {
+		return
+	}
+	if scope := CredentialScopeOf(ctx); scope != nil && !scope.captureAllowed() {
 		return
 	}
 	bodyCopy := req.redactBody(body)

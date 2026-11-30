@@ -46,7 +46,7 @@ func New(cfg vngcloud.Config) *Client {
 
 // ListVPCs reads vp cs.
 func (c *Client) ListVPCs(ctx context.Context, in *ListVPCsInput) (*ListVPCsOutput, error) {
-	return core.Scoped(ctx, "network.ListVPCs", func(ctx context.Context) (*ListVPCsOutput, error) {
+	return core.Scoped(ctx, "network.ListVPCs", core.ReadScope, func(ctx context.Context) (*ListVPCsOutput, error) {
 		name, page, size := "", 0, 0
 		if in != nil {
 			name, page, size = in.Name, in.Page, in.Size
@@ -62,7 +62,7 @@ func (c *Client) ListVPCs(ctx context.Context, in *ListVPCsInput) (*ListVPCsOutp
 
 // ListWANIPs reads wani ps.
 func (c *Client) ListWANIPs(ctx context.Context, in *ListWANIPsInput) (*ListWANIPsOutput, error) {
-	return core.Scoped(ctx, "network.ListWANIPs", func(ctx context.Context) (*ListWANIPsOutput, error) {
+	return core.Scoped(ctx, "network.ListWANIPs", core.ReadScope, func(ctx context.Context) (*ListWANIPsOutput, error) {
 		name, page, size := "", 0, 0
 		if in != nil {
 			name, page, size = in.Name, in.Page, in.Size
@@ -78,7 +78,7 @@ func (c *Client) ListWANIPs(ctx context.Context, in *ListWANIPsInput) (*ListWANI
 
 // ListNetworkInterfaces reads network interfaces.
 func (c *Client) ListNetworkInterfaces(ctx context.Context, in *ListNetworkInterfacesInput) (*ListNetworkInterfacesOutput, error) {
-	return core.Scoped(ctx, "network.ListNetworkInterfaces", func(ctx context.Context) (*ListNetworkInterfacesOutput, error) {
+	return core.Scoped(ctx, "network.ListNetworkInterfaces", core.ReadScope, func(ctx context.Context) (*ListNetworkInterfacesOutput, error) {
 		name, page, size := "", 0, 0
 		if in != nil {
 			name, page, size = in.Name, in.Page, in.Size
@@ -94,7 +94,7 @@ func (c *Client) ListNetworkInterfaces(ctx context.Context, in *ListNetworkInter
 
 // ListSecurityGroups reads security groups.
 func (c *Client) ListSecurityGroups(ctx context.Context, in *ListSecurityGroupsInput) (out *ListSecurityGroupsOutput, err error) {
-	return core.Scoped(ctx, "network.ListSecurityGroups", func(ctx context.Context) (out *ListSecurityGroupsOutput, err error) {
+	return core.Scoped(ctx, "network.ListSecurityGroups", core.ReadScope, func(ctx context.Context) (out *ListSecurityGroupsOutput, err error) {
 		ctx, _, cancel := floatingip.ResponseContext(ctx)
 		defer cancel()
 		defer func() { values, _ := floatingip.Credentials(ctx); err = sanitizeServerError(err, values) }()
@@ -113,7 +113,7 @@ func (c *Client) ListSecurityGroups(ctx context.Context, in *ListSecurityGroupsI
 
 // GetSecurityGroup reads security group.
 func (c *Client) GetSecurityGroup(ctx context.Context, in *GetSecurityGroupInput) (out *GetSecurityGroupOutput, err error) {
-	return core.Scoped(ctx, "network.GetSecurityGroup", func(ctx context.Context) (out *GetSecurityGroupOutput, err error) {
+	return core.Scoped(ctx, "network.GetSecurityGroup", core.ReadScope, func(ctx context.Context) (out *GetSecurityGroupOutput, err error) {
 		ctx, unsafe, cancel := floatingip.ResponseContext(ctx)
 		defer cancel()
 		defer func() { values, _ := floatingip.Credentials(ctx); err = sanitizeServerError(err, values) }()
@@ -145,7 +145,7 @@ func (c *Client) GetSecurityGroup(ctx context.Context, in *GetSecurityGroupInput
 
 // ListServersBySecurityGroup reads servers by security group.
 func (c *Client) ListServersBySecurityGroup(ctx context.Context, in *ListServersBySecurityGroupInput) (out *ListServersBySecurityGroupOutput, err error) {
-	return core.Scoped(ctx, "network.ListServersBySecurityGroup", func(ctx context.Context) (out *ListServersBySecurityGroupOutput, err error) {
+	return core.Scoped(ctx, "network.ListServersBySecurityGroup", core.ReadScope, func(ctx context.Context) (out *ListServersBySecurityGroupOutput, err error) {
 		const op = "network.ListServersBySecurityGroup"
 		invalid := func() error {
 			return &core.APIError{Operation: op, Code: "InvalidResponse", Message: "invalid server response; body withheld"}
@@ -194,7 +194,7 @@ func (c *Client) ListServersBySecurityGroup(ctx context.Context, in *ListServers
 
 // ListVirtualIPAddresses reads virtual ip addresses.
 func (c *Client) ListVirtualIPAddresses(ctx context.Context, in *ListVirtualIPAddressesInput) (*ListVirtualIPAddressesOutput, error) {
-	return core.Scoped(ctx, "network.ListVirtualIPAddresses", func(ctx context.Context) (*ListVirtualIPAddressesOutput, error) {
+	return core.Scoped(ctx, "network.ListVirtualIPAddresses", core.ReadScope, func(ctx context.Context) (*ListVirtualIPAddressesOutput, error) {
 		name, page, size := "", 0, 0
 		if in != nil {
 			name, page, size = in.Name, in.Page, in.Size
@@ -210,7 +210,7 @@ func (c *Client) ListVirtualIPAddresses(ctx context.Context, in *ListVirtualIPAd
 
 // ListRouteTables reads route tables.
 func (c *Client) ListRouteTables(ctx context.Context, in *ListRouteTablesInput) (*ListRouteTablesOutput, error) {
-	return core.Scoped(ctx, "network.ListRouteTables", func(ctx context.Context) (*ListRouteTablesOutput, error) {
+	return core.Scoped(ctx, "network.ListRouteTables", core.ReadScope, func(ctx context.Context) (*ListRouteTablesOutput, error) {
 		name, page, size := "", 0, 0
 		if in != nil {
 			name, page, size = in.Name, in.Page, in.Size
@@ -226,7 +226,7 @@ func (c *Client) ListRouteTables(ctx context.Context, in *ListRouteTablesInput) 
 
 // ListPeerings reads peerings.
 func (c *Client) ListPeerings(ctx context.Context, in *ListPeeringsInput) (*ListPeeringsOutput, error) {
-	return core.Scoped(ctx, "network.ListPeerings", func(ctx context.Context) (*ListPeeringsOutput, error) {
+	return core.Scoped(ctx, "network.ListPeerings", core.ReadScope, func(ctx context.Context) (*ListPeeringsOutput, error) {
 		name, page, size := "", 0, 0
 		if in != nil {
 			name, page, size = in.Name, in.Page, in.Size
@@ -242,7 +242,7 @@ func (c *Client) ListPeerings(ctx context.Context, in *ListPeeringsInput) (*List
 
 // ListNetworkACLs reads network ac ls.
 func (c *Client) ListNetworkACLs(ctx context.Context, in *ListNetworkACLsInput) (*ListNetworkACLsOutput, error) {
-	return core.Scoped(ctx, "network.ListNetworkACLs", func(ctx context.Context) (*ListNetworkACLsOutput, error) {
+	return core.Scoped(ctx, "network.ListNetworkACLs", core.ReadScope, func(ctx context.Context) (*ListNetworkACLsOutput, error) {
 		name, page, size := "", 0, 0
 		if in != nil {
 			name, page, size = in.Name, in.Page, in.Size
@@ -258,7 +258,7 @@ func (c *Client) ListNetworkACLs(ctx context.Context, in *ListNetworkACLsInput) 
 
 // ListSecurityGroupRules reads security group rules.
 func (c *Client) ListSecurityGroupRules(ctx context.Context, in *ListSecurityGroupRulesInput) (out *ListSecurityGroupRulesOutput, err error) {
-	return core.Scoped(ctx, "network.ListSecurityGroupRules", func(ctx context.Context) (out *ListSecurityGroupRulesOutput, err error) {
+	return core.Scoped(ctx, "network.ListSecurityGroupRules", core.ReadScope, func(ctx context.Context) (out *ListSecurityGroupRulesOutput, err error) {
 		ctx, unsafe, cancel := floatingip.ResponseContext(ctx)
 		defer cancel()
 		defer func() { values, _ := floatingip.Credentials(ctx); err = sanitizeServerError(err, values) }()
@@ -293,7 +293,7 @@ func (c *Client) ListSecurityGroupRules(ctx context.Context, in *ListSecurityGro
 
 //nolint:revive // Documentation lives in docs/wiki/Network.md.
 func (c *Client) ListAllSecurityGroupRules(ctx context.Context, _ *ListAllSecurityGroupRulesInput) (*ListAllSecurityGroupRulesOutput, error) {
-	return core.Scoped(ctx, "network.ListAllSecurityGroupRules", func(ctx context.Context) (*ListAllSecurityGroupRulesOutput, error) {
+	return core.Scoped(ctx, "network.ListAllSecurityGroupRules", core.ReadScope, func(ctx context.Context) (*ListAllSecurityGroupRulesOutput, error) {
 		ctx, unsafe, cancel := floatingip.ResponseContext(ctx)
 		defer cancel()
 		secgroups, err := walkNetworkPages(ctx, "network.ListAllSecurityGroupRules", func(page int) (*ListSecurityGroupsOutput, error) {
@@ -325,7 +325,7 @@ func (c *Client) ListAllSecurityGroupRules(ctx context.Context, _ *ListAllSecuri
 
 // ListRouteTableRoutes reads route table routes.
 func (c *Client) ListRouteTableRoutes(ctx context.Context, _ *ListRouteTableRoutesInput) (*ListRouteTableRoutesOutput, error) {
-	return core.Scoped(ctx, "network.ListRouteTableRoutes", func(ctx context.Context) (*ListRouteTableRoutesOutput, error) {
+	return core.Scoped(ctx, "network.ListRouteTableRoutes", core.ReadScope, func(ctx context.Context) (*ListRouteTableRoutesOutput, error) {
 		tables, err := c.ListRouteTables(ctx, nil)
 		if err != nil {
 			return nil, err
@@ -430,7 +430,7 @@ func (c *Client) ListAddressPairsByVirtualSubnet(ctx context.Context, in *ListAd
 
 // ListAllVirtualIPAddressAddressPairs reads address pairs for all virtual IPs.
 func (c *Client) ListAllVirtualIPAddressAddressPairs(ctx context.Context, _ *ListAllVirtualIPAddressAddressPairsInput) (*ListAllVirtualIPAddressAddressPairsOutput, error) {
-	return core.Scoped(ctx, "network.ListAllVirtualIPAddressAddressPairs", func(ctx context.Context) (*ListAllVirtualIPAddressAddressPairsOutput, error) {
+	return core.Scoped(ctx, "network.ListAllVirtualIPAddressAddressPairs", core.ReadScope, func(ctx context.Context) (*ListAllVirtualIPAddressAddressPairsOutput, error) {
 		virtualIPs, err := c.ListVirtualIPAddresses(ctx, nil)
 		if err != nil {
 			return nil, err
@@ -449,7 +449,7 @@ func (c *Client) ListAllVirtualIPAddressAddressPairs(ctx context.Context, _ *Lis
 
 // ListInterconnects reads interconnects.
 func (c *Client) ListInterconnects(ctx context.Context, in *ListInterconnectsInput) (*ListInterconnectsOutput, error) {
-	return core.Scoped(ctx, "network.ListInterconnects", func(ctx context.Context) (*ListInterconnectsOutput, error) {
+	return core.Scoped(ctx, "network.ListInterconnects", core.ReadScope, func(ctx context.Context) (*ListInterconnectsOutput, error) {
 		name, page, size := "", 0, 0
 		if in != nil {
 			name, page, size = in.Name, in.Page, in.Size
@@ -465,7 +465,7 @@ func (c *Client) ListInterconnects(ctx context.Context, in *ListInterconnectsInp
 
 // ListEndpoints reads endpoints.
 func (c *Client) ListEndpoints(ctx context.Context, in *ListEndpointsInput) (*ListEndpointsOutput, error) {
-	return core.Scoped(ctx, "network.ListEndpoints", func(ctx context.Context) (*ListEndpointsOutput, error) {
+	return core.Scoped(ctx, "network.ListEndpoints", core.ReadScope, func(ctx context.Context) (*ListEndpointsOutput, error) {
 		projectID, err := c.c.RequireProjectID(ctx)
 		if err != nil {
 			return nil, err
@@ -518,7 +518,7 @@ func (c *Client) ListEndpoints(ctx context.Context, in *ListEndpointsInput) (*Li
 
 // GetEndpoint reads endpoint.
 func (c *Client) GetEndpoint(ctx context.Context, in *GetEndpointInput) (*GetEndpointOutput, error) {
-	return core.Scoped(ctx, "network.GetEndpoint", func(ctx context.Context) (*GetEndpointOutput, error) {
+	return core.Scoped(ctx, "network.GetEndpoint", core.ReadScope, func(ctx context.Context) (*GetEndpointOutput, error) {
 		if err := core.CheckRequired("network.GetEndpoint", in); err != nil {
 			return nil, err
 		}

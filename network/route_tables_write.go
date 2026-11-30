@@ -79,7 +79,7 @@ type GetRouteTableOutput struct {
 // a deleted route table's get returns 404, which the shared transport maps
 // to core.ErrNotFound; GetRouteTable adds no further handling for that.
 func (c *Client) GetRouteTable(ctx context.Context, in *GetRouteTableInput) (*GetRouteTableOutput, error) {
-	return core.Scoped(ctx, "network.GetRouteTable", func(ctx context.Context) (*GetRouteTableOutput, error) {
+	return core.Scoped(ctx, "network.GetRouteTable", core.ReadScope, func(ctx context.Context) (*GetRouteTableOutput, error) {
 		const op = "network.GetRouteTable"
 		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err
@@ -159,7 +159,7 @@ type CreateRouteTableOutput struct {
 // ErrNotSettled and the Output still holds the table: the last one a read
 // returned, or, if none did, the table the create response itself named.
 func (c *Client) CreateRouteTable(ctx context.Context, in *CreateRouteTableInput) (*CreateRouteTableOutput, error) {
-	return core.Scoped(ctx, "network.CreateRouteTable", func(ctx context.Context) (*CreateRouteTableOutput, error) {
+	return core.Scoped(ctx, "network.CreateRouteTable", core.WriteScope, func(ctx context.Context) (*CreateRouteTableOutput, error) {
 		const op = "network.CreateRouteTable"
 		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err
@@ -253,7 +253,7 @@ type DeleteRouteTableOutput struct{}
 // does a repeat call to DeleteRouteTable itself, since its own guard reads
 // run first.
 func (c *Client) DeleteRouteTable(ctx context.Context, in *DeleteRouteTableInput) (*DeleteRouteTableOutput, error) {
-	return core.Scoped(ctx, "network.DeleteRouteTable", func(ctx context.Context) (*DeleteRouteTableOutput, error) {
+	return core.Scoped(ctx, "network.DeleteRouteTable", core.WriteScope, func(ctx context.Context) (*DeleteRouteTableOutput, error) {
 		const op = "network.DeleteRouteTable"
 		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err

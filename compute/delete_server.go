@@ -72,7 +72,7 @@ type DeleteServerOutput struct {
 func (c *Client) DeleteServer(ctx context.Context, in *DeleteServerInput) (*DeleteServerOutput, error) {
 	var responseScope *serverResponseScope
 
-	return core.Scoped(ctx, "compute.DeleteServer", func(ctx context.Context) (*DeleteServerOutput, error) {
+	return core.Scoped(ctx, "compute.DeleteServer", core.WriteScope, func(ctx context.Context) (*DeleteServerOutput, error) {
 		ctx, responseScope = serverOperationContext(ctx)
 
 		const op = "compute.DeleteServer"

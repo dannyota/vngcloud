@@ -50,7 +50,7 @@ const responseMetric = "syntt.http.response_time"
 
 // ListCheckResponseTimes reads response times for an HTTP check.
 func (c *Client) ListCheckResponseTimes(ctx context.Context, in *ListCheckResponseTimesInput) (finalOut *ListCheckResponseTimesOutput, finalErr error) {
-	return core.Scoped(ctx, "monitor.ListCheckResponseTimes", func(ctx context.Context) (finalOut *ListCheckResponseTimesOutput, finalErr error) {
+	return core.Scoped(ctx, "monitor.ListCheckResponseTimes", core.ReadScope, func(ctx context.Context) (finalOut *ListCheckResponseTimesOutput, finalErr error) {
 		const op = "monitor.ListCheckResponseTimes"
 		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err

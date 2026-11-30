@@ -69,14 +69,29 @@ type ScopedFinalizer[T any] func([]string, bool, bool, **T, *error)
 
 type scopedContextKey struct{}
 
+// ScopeKind identifies whether an operation may write.
+type ScopeKind uint8
+
+// Scope kinds default to write when unset.
+const (
+	WriteScope ScopeKind = iota
+	ReadScope
+)
+
 // Scoped starts or inherits a scope and finalizes an operation from one snapshot.
-func Scoped[T any](ctx context.Context, op string, call func(context.Context) (*T, error), finalizers ...ScopedFinalizer[T]) (out *T, err error) {
+func Scoped[T any](ctx context.Context, op string, kind ScopeKind, call func(context.Context) (*T, error), finalizers ...ScopedFinalizer[T]) (out *T, err error) {
 	if ctx.Value(scopedContextKey{}) != nil {
+		if kind != ReadScope {
+			transport.CredentialScopeOf(ctx).ForbidCapture()
+		}
 		return call(transport.WithPrivateResponses(ctx))
 	}
 	ctx, scope := transport.WithCredentialScope(ctx)
+	if kind != ReadScope {
+		scope.ForbidCapture()
+	}
 	ctx = context.WithValue(ctx, scopedContextKey{}, true)
-	ctx = transport.WithScopedOperation(ctx, op)
+	ctx = transport.WithScopedOperation(ctx, op, kind == ReadScope)
 	defer FinalizeCredentialScope(scope, op, &err, func(values []string, sent bool, exhausted bool) {
 		guaranteedErr := err
 		for _, finalize := range finalizers {
@@ -86,7 +101,6 @@ func Scoped[T any](ctx context.Context, op string, call func(context.Context) (*
 			out = nil
 			if len(finalizers) > 0 {
 				err = errors.Join(guaranteedErr, err)
-				FinalizeSnapshot(op, transport.ErrCredentialLimit, sent, &err, nil)
 			}
 			return
 		}

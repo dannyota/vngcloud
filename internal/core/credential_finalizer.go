@@ -159,10 +159,11 @@ func FinalizeCredentialScope(scope *transport.CredentialScope, op string, result
 	scope.WithFinalSnapshot(func(values, redactions []string, sent bool, scopeErr error) {
 		redactionValues = append(redactionValues, values...)
 		redactionValues = append(redactionValues, redactions...)
-		exhausted := FinalizeSnapshot(op, scopeErr, sent, resultErr, nil)
+		exhausted := errors.Is(scopeErr, transport.ErrCredentialLimit)
 		if output != nil {
 			output(values, sent, exhausted)
 		}
+		FinalizeSnapshot(op, scopeErr, sent, resultErr, nil)
 	})
 	*resultErr = sanitizeScopedError(*resultErr, redactionValues)
 }

@@ -94,7 +94,7 @@ type CheckSubAlarmState struct {
 
 // GetCheckAlarm reads check alarm.
 func (c *Client) GetCheckAlarm(ctx context.Context, in *GetCheckAlarmInput) (finalOut *GetCheckAlarmOutput, finalErr error) {
-	return core.Scoped(ctx, "monitor.GetCheckAlarm", func(ctx context.Context) (finalOut *GetCheckAlarmOutput, finalErr error) {
+	return core.Scoped(ctx, "monitor.GetCheckAlarm", core.ReadScope, func(ctx context.Context) (finalOut *GetCheckAlarmOutput, finalErr error) {
 		const op = "monitor.GetCheckAlarm"
 		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err
@@ -114,7 +114,7 @@ func (c *Client) GetCheckAlarm(ctx context.Context, in *GetCheckAlarmInput) (fin
 
 // ListCheckAlarmHistory reads check alarm history.
 func (c *Client) ListCheckAlarmHistory(ctx context.Context, in *ListCheckAlarmHistoryInput) (finalOut *ListCheckAlarmHistoryOutput, finalErr error) {
-	return core.Scoped(ctx, "monitor.ListCheckAlarmHistory", func(ctx context.Context) (finalOut *ListCheckAlarmHistoryOutput, finalErr error) {
+	return core.Scoped(ctx, "monitor.ListCheckAlarmHistory", core.ReadScope, func(ctx context.Context) (finalOut *ListCheckAlarmHistoryOutput, finalErr error) {
 		const op = "monitor.ListCheckAlarmHistory"
 		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err

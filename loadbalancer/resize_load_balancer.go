@@ -46,7 +46,7 @@ type ResizeLoadBalancerInput struct {
 // checks the shape before the ID). It ignores Input.MaxPrice and
 // Input.NoWait, which govern only an actual resize.
 func (c *Client) QuoteResizeLoadBalancer(ctx context.Context, in *ResizeLoadBalancerInput) (*pricing.GetQuoteOutput, error) {
-	return core.Scoped(ctx, "loadbalancer.QuoteResizeLoadBalancer", func(ctx context.Context) (*pricing.GetQuoteOutput, error) {
+	return core.Scoped(ctx, "loadbalancer.QuoteResizeLoadBalancer", core.ReadScope, func(ctx context.Context) (*pricing.GetQuoteOutput, error) {
 		const op = "loadbalancer.QuoteResizeLoadBalancer"
 		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err
@@ -125,7 +125,7 @@ type resizeLoadBalancerBody struct {
 // message says the resize was accepted and must not be repeated. NoWait skips
 // this wait and returns the load balancer as last read, before the PUT.
 func (c *Client) ResizeLoadBalancer(ctx context.Context, in *ResizeLoadBalancerInput) (*ResizeLoadBalancerOutput, error) {
-	return core.Scoped(ctx, "loadbalancer.ResizeLoadBalancer", func(ctx context.Context) (*ResizeLoadBalancerOutput, error) {
+	return core.Scoped(ctx, "loadbalancer.ResizeLoadBalancer", core.WriteScope, func(ctx context.Context) (*ResizeLoadBalancerOutput, error) {
 		const op = "loadbalancer.ResizeLoadBalancer"
 		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err

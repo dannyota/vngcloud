@@ -9,10 +9,14 @@ import (
 type credentialScreenKey struct{}
 type privateResponsesKey struct{}
 type scopedOperationKey struct{}
+type scopedOperation struct {
+	name     string
+	readOnly bool
+}
 
 // WithScopedOperation marks the owner of a credential scope.
-func WithScopedOperation(ctx context.Context, op string) context.Context {
-	return context.WithValue(ctx, scopedOperationKey{}, op)
+func WithScopedOperation(ctx context.Context, op string, readOnly bool) context.Context {
+	return context.WithValue(ctx, scopedOperationKey{}, scopedOperation{name: op, readOnly: readOnly})
 }
 
 //nolint:revive // Marks sensitive operation responses internally.
@@ -61,8 +65,8 @@ func (r *Request) observeCredential(ctx context.Context, credential string) erro
 	}
 	_, screened := ctx.Value(credentialScreenKey{}).(func([]string) error)
 	private, _ := ctx.Value(privateResponsesKey{}).(bool)
-	outerOp, _ := ctx.Value(scopedOperationKey{}).(string)
-	if screened || private || len(privateValues) > 0 || (outerOp != "" && outerOp != r.Operation) {
+	outerOp, hasOwner := ctx.Value(scopedOperationKey{}).(scopedOperation)
+	if screened || private || len(privateValues) > 0 || (!hasOwner || !outerOp.readOnly || outerOp.name != r.Operation || (r.Method != http.MethodGet && r.Method != http.MethodHead)) {
 		r.Sensitive = true
 	}
 	r.Redact = append([]string(nil), r.Redact...)

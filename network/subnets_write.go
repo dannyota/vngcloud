@@ -285,7 +285,7 @@ type DeleteSubnetOutput struct{}
 // bound runs out, the returned error wraps ErrFailed or ErrNotSettled; a
 // rerun is safe either way, since DeleteSubnet always reads first.
 func (c *Client) DeleteSubnet(ctx context.Context, in *DeleteSubnetInput) (*DeleteSubnetOutput, error) {
-	return core.Scoped(ctx, "network.DeleteSubnet", func(ctx context.Context) (*DeleteSubnetOutput, error) {
+	return core.Scoped(ctx, "network.DeleteSubnet", core.WriteScope, func(ctx context.Context) (*DeleteSubnetOutput, error) {
 		const op = "network.DeleteSubnet"
 		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err

@@ -344,7 +344,7 @@ func quotaArray(raw json.RawMessage) ([]json.RawMessage, bool) {
 
 // GetQuotaUsage reads quota usage.
 func (c *Client) GetQuotaUsage(ctx context.Context, in *GetQuotaUsageInput) (finalOut *GetQuotaUsageOutput, finalErr error) {
-	return core.Scoped(ctx, "monitor.GetQuotaUsage", func(ctx context.Context) (finalOut *GetQuotaUsageOutput, finalErr error) {
+	return core.Scoped(ctx, "monitor.GetQuotaUsage", core.ReadScope, func(ctx context.Context) (finalOut *GetQuotaUsageOutput, finalErr error) {
 		const op = "monitor.GetQuotaUsage"
 		raw, err := c.quotaRead(ctx, op, "quotas", "usages")
 		if err != nil {
@@ -399,7 +399,7 @@ func (c *Client) GetQuotaUsage(ctx context.Context, in *GetQuotaUsageInput) (fin
 
 // ListNotificationPackages reads notification packages.
 func (c *Client) ListNotificationPackages(ctx context.Context, in *ListNotificationPackagesInput) (finalOut *ListNotificationPackagesOutput, finalErr error) {
-	return core.Scoped(ctx, "monitor.ListNotificationPackages", func(ctx context.Context) (finalOut *ListNotificationPackagesOutput, finalErr error) {
+	return core.Scoped(ctx, "monitor.ListNotificationPackages", core.ReadScope, func(ctx context.Context) (finalOut *ListNotificationPackagesOutput, finalErr error) {
 		var credentials monitorReadCredentials
 		return c.listNotificationPackages(ctx, "monitor.ListNotificationPackages", in, &credentials)
 
@@ -441,7 +441,7 @@ func (c *Client) listNotificationPackages(ctx context.Context, op string, in *Li
 
 // GetSyntheticQuota reads synthetic quota.
 func (c *Client) GetSyntheticQuota(ctx context.Context, in *GetSyntheticQuotaInput) (finalOut *GetSyntheticQuotaOutput, finalErr error) {
-	return core.Scoped(ctx, "monitor.GetSyntheticQuota", func(ctx context.Context) (finalOut *GetSyntheticQuotaOutput, finalErr error) {
+	return core.Scoped(ctx, "monitor.GetSyntheticQuota", core.ReadScope, func(ctx context.Context) (finalOut *GetSyntheticQuotaOutput, finalErr error) {
 		const op = "monitor.GetSyntheticQuota"
 		var credentials monitorReadCredentials
 		return c.readSyntheticQuota(ctx, op, &credentials)
@@ -451,7 +451,7 @@ func (c *Client) GetSyntheticQuota(ctx context.Context, in *GetSyntheticQuotaInp
 
 // GetSyntheticQuotaUsage reads synthetic quota usage.
 func (c *Client) GetSyntheticQuotaUsage(ctx context.Context, in *GetSyntheticQuotaUsageInput) (finalOut *GetSyntheticQuotaUsageOutput, finalErr error) {
-	return core.Scoped(ctx, "monitor.GetSyntheticQuotaUsage", func(ctx context.Context) (finalOut *GetSyntheticQuotaUsageOutput, finalErr error) {
+	return core.Scoped(ctx, "monitor.GetSyntheticQuotaUsage", core.ReadScope, func(ctx context.Context) (finalOut *GetSyntheticQuotaUsageOutput, finalErr error) {
 		const op = "monitor.GetSyntheticQuotaUsage"
 		raw, err := c.quotaRead(ctx, op, "synthetic", "quota", "usages")
 		if err != nil {
@@ -538,7 +538,7 @@ func (o *quotaObject) updatedTimestamp() time.Time {
 
 // GetNotificationQuota reads notification quota.
 func (c *Client) GetNotificationQuota(ctx context.Context, in *GetNotificationQuotaInput) (finalOut *GetNotificationQuotaOutput, finalErr error) {
-	return core.Scoped(ctx, "monitor.GetNotificationQuota", func(ctx context.Context) (finalOut *GetNotificationQuotaOutput, finalErr error) {
+	return core.Scoped(ctx, "monitor.GetNotificationQuota", core.ReadScope, func(ctx context.Context) (finalOut *GetNotificationQuotaOutput, finalErr error) {
 		const op = "monitor.GetNotificationQuota"
 		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err
@@ -577,7 +577,7 @@ func (c *Client) readNotificationQuota(ctx context.Context, op, kind string, cre
 
 // GetNotificationQuotaUsage reads notification quota usage.
 func (c *Client) GetNotificationQuotaUsage(ctx context.Context, in *GetNotificationQuotaUsageInput) (finalOut *GetNotificationQuotaUsageOutput, finalErr error) {
-	return core.Scoped(ctx, "monitor.GetNotificationQuotaUsage", func(ctx context.Context) (finalOut *GetNotificationQuotaUsageOutput, finalErr error) {
+	return core.Scoped(ctx, "monitor.GetNotificationQuotaUsage", core.ReadScope, func(ctx context.Context) (finalOut *GetNotificationQuotaUsageOutput, finalErr error) {
 		const op = "monitor.GetNotificationQuotaUsage"
 		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err

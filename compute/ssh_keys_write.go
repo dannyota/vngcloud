@@ -105,7 +105,7 @@ type ImportSSHKeyOutput struct {
 func (c *Client) ImportSSHKey(ctx context.Context, in *ImportSSHKeyInput) (out *ImportSSHKeyOutput, err error) {
 	var responseScope *serverResponseScope
 
-	return core.Scoped(ctx, "compute.ImportSSHKey", func(ctx context.Context) (out *ImportSSHKeyOutput, err error) {
+	return core.Scoped(ctx, "compute.ImportSSHKey", core.WriteScope, func(ctx context.Context) (out *ImportSSHKeyOutput, err error) {
 		ctx, scope := serverOperationContext(ctx)
 		responseScope = scope
 		const op = "compute.ImportSSHKey"
@@ -187,7 +187,7 @@ type CreateSSHKeyOutput struct {
 func (c *Client) CreateSSHKey(ctx context.Context, in *CreateSSHKeyInput) (out *CreateSSHKeyOutput, err error) {
 	var responseScope *serverResponseScope
 
-	return core.Scoped(ctx, "compute.CreateSSHKey", func(ctx context.Context) (out *CreateSSHKeyOutput, err error) {
+	return core.Scoped(ctx, "compute.CreateSSHKey", core.WriteScope, func(ctx context.Context) (out *CreateSSHKeyOutput, err error) {
 		ctx, scope := serverOperationContext(ctx)
 		responseScope = scope
 		const op = "compute.CreateSSHKey"

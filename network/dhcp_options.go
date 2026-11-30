@@ -10,7 +10,7 @@ import (
 
 // ListDHCPOptions reads dhcp options.
 func (c *Client) ListDHCPOptions(ctx context.Context, in *ListDHCPOptionsInput) (*ListDHCPOptionsOutput, error) {
-	return core.Scoped(ctx, "network.ListDHCPOptions", func(ctx context.Context) (*ListDHCPOptionsOutput, error) {
+	return core.Scoped(ctx, "network.ListDHCPOptions", core.ReadScope, func(ctx context.Context) (*ListDHCPOptionsOutput, error) {
 		name, page, size := "", 0, 0
 		if in != nil {
 			name, page, size = in.Name, in.Page, in.Size

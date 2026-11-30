@@ -276,7 +276,7 @@ func buildCreateServerBody(op string, in *CreateServerInput) (createServerBody, 
 func (c *Client) QuoteCreateServer(ctx context.Context, in *CreateServerInput) (out *pricing.GetQuoteOutput, err error) {
 	var responseScope *serverResponseScope
 
-	return core.Scoped(ctx, "compute.QuoteCreateServer", func(ctx context.Context) (out *pricing.GetQuoteOutput, err error) {
+	return core.Scoped(ctx, "compute.QuoteCreateServer", core.ReadScope, func(ctx context.Context) (out *pricing.GetQuoteOutput, err error) {
 		const op = "compute.QuoteCreateServer"
 		ctx, scope := serverOperationContext(ctx)
 		responseScope = scope
@@ -351,7 +351,7 @@ type createServerResponse struct {
 func (c *Client) CreateServer(ctx context.Context, in *CreateServerInput) (out *CreateServerOutput, err error) {
 	var responseScope *serverResponseScope
 
-	return core.Scoped(ctx, "compute.CreateServer", func(ctx context.Context) (out *CreateServerOutput, err error) {
+	return core.Scoped(ctx, "compute.CreateServer", core.WriteScope, func(ctx context.Context) (out *CreateServerOutput, err error) {
 		ctx, scope := serverOperationContext(ctx)
 		responseScope = scope
 		const op = "compute.CreateServer"

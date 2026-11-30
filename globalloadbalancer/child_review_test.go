@@ -302,7 +302,7 @@ func TestDeleteOutputsAreScreened(t *testing.T) {
 	ctx, scope := transport.WithCredentialScope(context.Background())
 	_, _ = scope.Observe("glis-1")
 	scope.RestoreMutationEvidence()
-	out, err := core.Scoped(ctx, "op", func(context.Context) (*DeleteListenerOutput, error) {
+	out, err := core.Scoped(ctx, "op", core.WriteScope, func(context.Context) (*DeleteListenerOutput, error) {
 		return &DeleteListenerOutput{LoadBalancerID: fxGLB, ListenerID: "glis-1"}, nil
 	})
 	if out != nil || !errors.Is(err, ErrNotSettled) {

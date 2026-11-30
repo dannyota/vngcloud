@@ -832,21 +832,21 @@ func newFloatingIPHarnessPeer(t *testing.T, blockAfterServer bool) (*floatingIPR
 		peer.serve(t, w, req)
 	}))
 	t.Cleanup(server.Close)
-	guard := &floatingIPTransport{base: server.Client().Transport, host: server.Listener.Addr().String()}
-	capture := &floatingIPCapture{dir: t.TempDir()}
 	var run *floatingIPRun
+	base := server.Client().Transport
+	guard := &floatingIPTransport{base: floatingIPHarnessHTTP(func(req *http.Request) (*http.Response, error) {
+		response, err := base.RoundTrip(req)
+		if blockAfterServer && err == nil && req.Method == http.MethodDelete && req.URL.Path == "/v2/project-1/servers/server-1" {
+			run.ledger.blocked = true
+		}
+		return response, err
+	}), host: server.Listener.Addr().String()}
+	capture := &floatingIPCapture{dir: t.TempDir()}
 	cfg, err := vngcloud.NewConfig(
 		vngcloud.WithRegion("hcm-3"), vngcloud.WithProjectID("project-1"), vngcloud.WithStaticToken("synthetic-token"),
 		vngcloud.WithEndpointOverrides(vngcloud.EndpointOverrides{VServer: server.URL + "/", Portal: server.URL + "/"}),
 		vngcloud.WithTransport(guard), vngcloud.WithRetry(0, 0),
-		vngcloud.WithResponseCapture(func(response vngcloud.ResponseCapture) {
-			capture.hook(response)
-			if blockAfterServer && response.Operation == "compute.DeleteServer" {
-				// Change the ledger during a real successful SDK step, without
-				// substituting any cleanup step or changing ownership from a body.
-				run.ledger.blocked = true
-			}
-		}),
+		vngcloud.WithResponseCapture(capture.hook),
 	)
 	if err != nil {
 		t.Fatal(err)

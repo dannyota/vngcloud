@@ -86,7 +86,7 @@ type UpdateCheckOutput struct {
 // carries an HTTP request and resending it would silently rewrite the
 // check's type.
 func (c *Client) UpdateCheck(ctx context.Context, in *UpdateCheckInput) (out *UpdateCheckOutput, err error) {
-	return core.Scoped(ctx, "monitor.UpdateCheck", func(ctx context.Context) (out *UpdateCheckOutput, err error) {
+	return core.Scoped(ctx, "monitor.UpdateCheck", core.WriteScope, func(ctx context.Context) (out *UpdateCheckOutput, err error) {
 		const op = "monitor.UpdateCheck"
 		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err

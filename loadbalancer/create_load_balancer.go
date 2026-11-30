@@ -136,7 +136,7 @@ func createLoadBalancerQuoteInfo(op string, in *CreateLoadBalancerInput) (map[st
 // fails here as it will at the create. It ignores Input.MaxPrice and
 // Input.NoWait, which govern only an actual create.
 func (c *Client) QuoteCreateLoadBalancer(ctx context.Context, in *CreateLoadBalancerInput) (*pricing.GetQuoteOutput, error) {
-	return core.Scoped(ctx, "loadbalancer.QuoteCreateLoadBalancer", func(ctx context.Context) (*pricing.GetQuoteOutput, error) {
+	return core.Scoped(ctx, "loadbalancer.QuoteCreateLoadBalancer", core.ReadScope, func(ctx context.Context) (*pricing.GetQuoteOutput, error) {
 		const op = "loadbalancer.QuoteCreateLoadBalancer"
 		info, err := createLoadBalancerQuoteInfo(op, in)
 		if err != nil {
@@ -217,7 +217,7 @@ type createLoadBalancerBody struct {
 // a canceled ctx, it wraps ErrNotSettled, whose message says the load
 // balancer was ordered and must not be ordered again. NoWait skips the wait.
 func (c *Client) CreateLoadBalancer(ctx context.Context, in *CreateLoadBalancerInput) (*CreateLoadBalancerOutput, error) {
-	return core.Scoped(ctx, "loadbalancer.CreateLoadBalancer", func(ctx context.Context) (*CreateLoadBalancerOutput, error) {
+	return core.Scoped(ctx, "loadbalancer.CreateLoadBalancer", core.WriteScope, func(ctx context.Context) (*CreateLoadBalancerOutput, error) {
 		const op = "loadbalancer.CreateLoadBalancer"
 		// checkCreateLoadBalancerInput runs core.CheckRequired first, so a nil in
 		// is refused here rather than dereferenced below: checkMaxPrice(in.MaxPrice)

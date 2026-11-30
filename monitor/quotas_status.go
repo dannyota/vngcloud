@@ -49,7 +49,7 @@ type QuotaStatusError struct {
 // timing only and grants no authority to mutate a quota.
 func (c *Client) GetQuotaStatus(ctx context.Context, in *GetQuotaStatusInput) (finalOut *GetQuotaStatusOutput, finalErr error) {
 	const op = "monitor.GetQuotaStatus"
-	return core.Scoped(ctx, op, func(ctx context.Context) (*GetQuotaStatusOutput, error) {
+	return core.Scoped(ctx, op, core.ReadScope, func(ctx context.Context) (*GetQuotaStatusOutput, error) {
 		kinds := []string{"Synthetic", "Email", "SMS"}
 		if in != nil && in.Kind != "" {
 			switch strings.ToLower(in.Kind) {

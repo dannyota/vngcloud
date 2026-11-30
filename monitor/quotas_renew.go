@@ -186,7 +186,7 @@ func (c *Client) quoteSyntheticMutation(ctx context.Context, op string, t synthe
 // QuoteRenewSyntheticQuota estimates the same frozen one-month terms as renewal.
 // Write-only budget, wait, and day controls do not affect this read.
 func (c *Client) QuoteRenewSyntheticQuota(ctx context.Context, in *RenewSyntheticQuotaInput) (finalOut *QuoteRenewSyntheticQuotaOutput, finalErr error) {
-	return core.Scoped(ctx, "monitor.QuoteRenewSyntheticQuota", func(ctx context.Context) (finalOut *QuoteRenewSyntheticQuotaOutput, finalErr error) {
+	return core.Scoped(ctx, "monitor.QuoteRenewSyntheticQuota", core.ReadScope, func(ctx context.Context) (finalOut *QuoteRenewSyntheticQuotaOutput, finalErr error) {
 		const op = "monitor.QuoteRenewSyntheticQuota"
 		input := RenewSyntheticQuotaInput{}
 		if in != nil {

@@ -120,7 +120,7 @@ type quotePropertyWire struct {
 // sent over POST, so it sets Idempotent explicitly and is retried after a
 // failure that may have already reached the server.
 func (c *Client) GetQuote(ctx context.Context, in *GetQuoteInput) (out *GetQuoteOutput, err error) {
-	return core.Scoped(ctx, "pricing.GetQuote", func(ctx context.Context) (out *GetQuoteOutput, err error) {
+	return core.Scoped(ctx, "pricing.GetQuote", core.ReadScope, func(ctx context.Context) (out *GetQuoteOutput, err error) {
 		const op = "pricing.GetQuote"
 		if err := core.CheckRequired(op, in); err != nil {
 			return nil, err

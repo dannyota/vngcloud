@@ -32,7 +32,7 @@ func TestEndpointFinalizationUsesMutationEvidence(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, _ = scope.Observe(strings.Repeat("x", (1<<20)+1))
-			out, err := core.Scoped(ctx, "network.test", func(context.Context) (*CreateEndpointOutput, error) {
+			out, err := core.Scoped(ctx, "network.test", core.WriteScope, func(context.Context) (*CreateEndpointOutput, error) {
 				return &CreateEndpointOutput{EndpointID: "response-id"}, nil
 			})
 			var api *core.APIError
@@ -63,7 +63,7 @@ func TestExhaustedScopeDoesNotReportNotFound(t *testing.T) {
 func TestExhaustedScopeDropsEarlierNotFound(t *testing.T) {
 	ctx, scope := transport.WithCredentialScope(context.Background())
 	_, _ = scope.Observe(strings.Repeat("x", (1<<20)+1))
-	_, err := core.Scoped(ctx, "network.test", func(context.Context) (*GetEndpointOutput, error) {
+	_, err := core.Scoped(ctx, "network.test", core.WriteScope, func(context.Context) (*GetEndpointOutput, error) {
 		return nil, &core.APIError{StatusCode: http.StatusNotFound, Err: core.ErrNotFound}
 	})
 	if vngcloud.IsNotFound(err) || !errors.Is(err, transport.ErrCredentialLimit) {
