@@ -1,5 +1,21 @@
 # Release Notes
 
+## v1.8.3 - Safer input handling and not-found matching
+
+- `--cli-input-json` and `--document-file` refuse a duplicate or
+  case-variant key at any depth with `InvalidUsage` (exit 2). Before, Go
+  merged a repeated object or array row, so an IAM policy could be sent
+  with fields the user did not write.
+- JSON output is always valid UTF-8: invalid bytes and lone surrogates in
+  API strings print as U+FFFD; valid escapes and numbers are unchanged.
+- SSH key and notification channel deletes treat a 400 as already deleted
+  only when its message names the whole requested ID; `key-10` no longer
+  counts for `key-1`.
+- Log project quotes and creates refuse a `GBPerDay` x `RetentionDays` that
+  overflows `int` before any price or order request.
+- ID, type, and date validation errors, CDN analytics dates, and
+  `create-s3-key --service-account-id` no longer echo the rejected value.
+
 ## v1.8.2 - NAT inbound rules in HCM
 
 - `network list-nat-inbound-rules` now reads `hcm-3` NATs. HCM rule IDs
