@@ -360,7 +360,7 @@ const logProjectRedirectURL = "https://vmonitor.console.vngcloud.vn/quota-usages
 // GB per day. MaxPrice bounds CreateLogProject's own order, in VND a month,
 // default 0; QuoteCreateLogProject ignores it. NoWait is CreateLogProject's
 // too. The server checks the name pattern and the GBPerDay and
-// RetentionDays ranges; the SDK only checks that the named class and
+// RetentionDays ranges; the SDK checks that the named class and
 // retention option exist (ADR 0002 rule 5).
 type CreateLogProjectInput struct {
 	// Name is required.
