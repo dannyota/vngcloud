@@ -33,8 +33,7 @@ their conventions last. Four problems need one answer each:
    a pointer field only when the user gives its flag.
 4. IDs in write paths are checked. The SDK rejects a path ID outside
    `^[A-Za-z0-9-]+$` before any request. A service whose IDs need other
-   characters states its pattern in its design. The error names the field
-   and pattern, never the rejected value.
+   characters states its pattern in its design.
 5. The SDK checks only required fields and input shape. Value rules, such as
    name patterns and limits, stay on the server, so a server change never
    blocks a valid request.
@@ -46,6 +45,10 @@ their conventions last. Four problems need one answer each:
    builds the price request with the create's own code.
 9. Every write API gets request body, success, and error status tests, and
    an adversarial review before its release.
+10. Input errors never echo input. An SDK or CLI validation error names the
+    operation, the field or flag, and the expected form or allowed values,
+    never the rejected value or any part of it, so a secret pasted into the
+    wrong field never reaches stderr, logs or CI.
 
 ## Consequences
 
