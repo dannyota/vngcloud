@@ -1,5 +1,18 @@
 # Release Notes
 
+## v1.8.6 - One shared credential observer
+
+- Every operation that screens responses for reflected credentials now
+  shares one bounded observer (256 values, 1 MiB) that refuses a request
+  before it is sent once the limit is reached. Before, monitor quota and
+  check-alarm reads sent the request and failed afterwards.
+- When the observer is exhausted, response-derived output is cleared and
+  the error is `NotSettled` if a write may have been sent, otherwise
+  `InvalidResponse`. An exhausted scope never reports a resource as missing.
+- Reads that guard or confirm a write no longer capture responses, and
+  screened requests are never replayed below the screen and never carry
+  cookies. Standalone reads keep `--debug` response capture.
+
 ## v1.8.5 - Region UUIDs for auto-renew and accurate guard help
 
 - `storage get-project-auto-renew` and `put-project-auto-renew` accept a
