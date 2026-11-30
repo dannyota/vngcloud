@@ -45,10 +45,12 @@ their conventions last. Four problems need one answer each:
    builds the price request with the create's own code.
 9. Every write API gets request body, success, and error status tests, and
    an adversarial review before its release.
-10. Input errors never echo input. An SDK or CLI validation error names the
-    operation, the field or flag, and the expected form or allowed values,
-    never the rejected value or any part of it, so a secret pasted into the
-    wrong field never reaches stderr, logs or CI.
+10. Input errors never echo input. An SDK or CLI validation or usage error
+    names the operation, the field or flag, and the expected form, allowed
+    values, limits, or byte and line position, never the rejected value or
+    any part of it, so a secret pasted into the wrong field never reaches
+    stderr, logs or CI. Recovery messages after a write may name server IDs
+    or the user's chosen output path.
 
 ## Consequences
 

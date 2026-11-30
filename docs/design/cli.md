@@ -243,8 +243,8 @@ Any of these turns it on:
 
 While read-only is on, every command registered with `cli.Write` fails with
 exit code 2 before any request, whether or not it is destructive. The message
-names the setting that turned it on, for example
-`read-only: refused by read_only in profile "agent"`. Read commands, including
+names the setting that turned it on but not the profile name, for example
+`read-only: refused by read_only in profile`. Read commands, including
 `pricing get-quote`, run as usual.
 
 - Each source can only turn read-only on. `--read-only=false` does not turn
