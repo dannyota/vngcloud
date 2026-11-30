@@ -39,7 +39,7 @@ func TestFinalizeSnapshotExhaustion(t *testing.T) {
 			var err error = &APIError{StatusCode: http.StatusForbidden, Code: "Forbidden", Err: ErrPermission}
 			exhausted := FinalizeSnapshot("test.operation", transport.ErrCredentialLimit, sent, &err, func() { out = "" })
 			var api *APIError
-			if !exhausted || out != "" || !errors.Is(err, transport.ErrCredentialLimit) || !errors.Is(err, ErrPermission) || errors.Is(err, ErrNotSettled) != sent || !errors.As(err, &api) || api.Code != "InvalidResponse" {
+			if !exhausted || out != "" || !errors.Is(err, transport.ErrCredentialLimit) || errors.Is(err, ErrPermission) || errors.Is(err, ErrNotSettled) != sent || !errors.As(err, &api) || api.Code != "InvalidResponse" {
 				t.Fatalf("out=%q err=%v", out, err)
 			}
 		})

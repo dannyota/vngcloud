@@ -12,7 +12,7 @@ import (
 	"danny.vn/vngcloud/internal/transport"
 )
 
-func scopedValueReflects(value reflect.Value, values []string) bool {
+func scopedValueReflects(value reflect.Value, values []string, mapKeys bool) bool {
 	if !value.IsValid() {
 		return false
 	}
@@ -32,23 +32,23 @@ func scopedValueReflects(value reflect.Value, values []string) bool {
 		}
 	case reflect.Pointer, reflect.Interface:
 		if !value.IsNil() {
-			return scopedValueReflects(value.Elem(), values)
+			return scopedValueReflects(value.Elem(), values, mapKeys)
 		}
 	case reflect.Struct:
 		for i := range value.NumField() {
-			if value.Type().Field(i).IsExported() && scopedValueReflects(value.Field(i), values) {
+			if value.Type().Field(i).IsExported() && scopedValueReflects(value.Field(i), values, mapKeys) {
 				return true
 			}
 		}
 	case reflect.Array, reflect.Slice:
 		for i := range value.Len() {
-			if scopedValueReflects(value.Index(i), values) {
+			if scopedValueReflects(value.Index(i), values, mapKeys) {
 				return true
 			}
 		}
 	case reflect.Map:
 		for rows := value.MapRange(); rows.Next(); {
-			if scopedValueReflects(rows.Value(), values) {
+			if (mapKeys && scopedValueReflects(rows.Key(), values, mapKeys)) || scopedValueReflects(rows.Value(), values, mapKeys) {
 				return true
 			}
 		}
@@ -84,12 +84,12 @@ func Scoped[T any](ctx context.Context, op string, call func(context.Context) (*
 			return
 		}
 		raw, marshalErr := json.Marshal(out)
-		unsafe := marshalErr != nil || scopedValueReflects(reflect.ValueOf(out), values)
+		unsafe := marshalErr != nil || scopedValueReflects(reflect.ValueOf(out), values, true)
 		if marshalErr == nil {
 			var rendered any
 			decoder := json.NewDecoder(bytes.NewReader(raw))
 			decoder.UseNumber()
-			unsafe = unsafe || decoder.Decode(&rendered) != nil || scopedValueReflects(reflect.ValueOf(rendered), values)
+			unsafe = unsafe || decoder.Decode(&rendered) != nil || scopedValueReflects(reflect.ValueOf(rendered), values, false)
 		}
 		if unsafe {
 			out = nil

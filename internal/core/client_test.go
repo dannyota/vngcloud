@@ -350,3 +350,41 @@ func TestCredentialLimitTransportErrorMapping(t *testing.T) {
 		t.Fatalf("mapped error = %v", err)
 	}
 }
+
+func TestProjectResolutionDoesNotCacheExhaustedScope(t *testing.T) {
+	for _, resolve := range []string{"id", "project", "configured"} {
+		t.Run(resolve, func(t *testing.T) {
+			var requests int
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				requests++
+				_, _ = w.Write([]byte(`{"projects":[{"projectId":"project-1","region":"hcm-3","userId":7}]}`))
+			}))
+			defer server.Close()
+			configured := ""
+			if resolve == "configured" {
+				configured = "project-1"
+			}
+			c := NewTestClient("hcm-3", configured, endpoints.Set{VServer: server.URL + "/"}, transport.New(transport.Config{HTTPClient: server.Client()}))
+			ctx, scope := transport.WithCredentialScope(context.Background())
+			c.projectTestHook = func() { _, _ = scope.Observe(strings.Repeat("x", (1<<20)+1)) }
+			var err error
+			if resolve == "id" {
+				_, err = c.RequireProjectID(ctx)
+			} else {
+				_, err = c.RequireProject(ctx)
+			}
+			if !errors.Is(err, transport.ErrCredentialLimit) || c.projectUserID != 0 || (configured == "" && c.projectID != "") {
+				t.Fatalf("err=%v id=%q user=%d", err, c.projectID, c.projectUserID)
+			}
+			c.projectTestHook = nil
+			if resolve == "id" {
+				_, err = c.RequireProjectID(context.Background())
+			} else {
+				_, err = c.RequireProject(context.Background())
+			}
+			if err != nil || c.projectID != "project-1" || c.projectUserID != 7 || requests != 2 {
+				t.Fatalf("err=%v id=%q user=%d requests=%d", err, c.projectID, c.projectUserID, requests)
+			}
+		})
+	}
+}

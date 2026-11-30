@@ -15,6 +15,7 @@ import (
 	"danny.vn/vngcloud"
 	"danny.vn/vngcloud/compute"
 	"danny.vn/vngcloud/internal/testutil"
+	"danny.vn/vngcloud/internal/transport"
 )
 
 // TestZoneAliasMatchesComputeZone checks that network.Zone and compute.Zone
@@ -620,5 +621,22 @@ func TestListAllSecurityGroupRulesCredentialHistory(t *testing.T) {
 				t.Fatalf("unsafe error or wrong reads: refreshes=%d reads=%d", refreshes.Load(), reads.Load())
 			}
 		})
+	}
+}
+
+func TestGetEndpointWithholdsCredentialInDomainMapKey(t *testing.T) {
+	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/vnetwork/v1/regions":
+			_, _ = w.Write([]byte(`{"data":[{"uuid":"zone-a","name":"hcm-3"}]}`))
+		default:
+			_, _ = w.Write([]byte(`{"data":{"uuid":"endpoint-1","endpointDomains":{"later-secret":"value"}}}`))
+		}
+	}))
+	ctx, scope := transport.WithCredentialScope(context.Background())
+	_, _ = scope.Observe("later-secret")
+	out, err := c.GetEndpoint(ctx, &GetEndpointInput{EndpointID: "endpoint-1"})
+	if out != nil || err == nil {
+		t.Fatalf("out=%+v err=%v", out, err)
 	}
 }

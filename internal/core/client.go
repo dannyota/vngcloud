@@ -49,6 +49,7 @@ type Client struct {
 	projectUserID       int
 
 	storageTestClock func() time.Time
+	projectTestHook  func()
 }
 
 // ProfileSetting returns key's value in the resolved profile's config
@@ -272,6 +273,9 @@ func (c *Client) RequireProject(ctx context.Context) (Project, error) {
 	if err != nil {
 		return Project{}, err
 	}
+	if c.projectTestHook != nil {
+		c.projectTestHook()
+	}
 	if err := c.projectMu.LockContext(ctx); err != nil {
 		return Project{}, err
 	}
@@ -282,7 +286,9 @@ func (c *Client) RequireProject(ctx context.Context) (Project, error) {
 	if c.projectID != "" {
 		for _, project := range projects {
 			if project.ID == c.projectID {
-				c.projectUserID = project.UserID
+				if err := c.cacheProject(ctx, project, false); err != nil {
+					return Project{}, err
+				}
 				return project, nil
 			}
 		}
@@ -292,8 +298,9 @@ func (c *Client) RequireProject(ctx context.Context) (Project, error) {
 	case 0:
 		return Project{}, fmt.Errorf("%w: %s", ErrProjectNotFound, c.region)
 	case 1:
-		c.projectID = projects[0].ID
-		c.projectUserID = projects[0].UserID
+		if err := c.cacheProject(ctx, projects[0], true); err != nil {
+			return Project{}, err
+		}
 		return projects[0], nil
 	default:
 		return Project{}, fmt.Errorf("%w: %s", ErrProjectAmbiguous, c.region)

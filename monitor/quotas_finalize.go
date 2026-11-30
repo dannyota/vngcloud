@@ -24,7 +24,12 @@ func quotaFinalizeSnapshot(scope *transport.CredentialScope, op string, resultEr
 	scope.WithFinalSnapshot(func(values, extra []string, sent bool, scopeErr error) {
 		redactions = append(redactions, values...)
 		redactions = append(redactions, extra...)
-		if !core.FinalizeSnapshot(op, scopeErr, sent, resultErr, func() { output(values, sent, true) }) {
+		if !core.FinalizeSnapshot(op, scopeErr, sent, resultErr, func() {
+			if sent {
+				*resultErr = quotaPending(op, *resultErr)
+			}
+			output(values, sent, true)
+		}) {
 			output(values, sent, false)
 		}
 	})

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 
 	"danny.vn/vngcloud/internal/routes"
 	"danny.vn/vngcloud/internal/transport"
@@ -78,6 +79,9 @@ func (c *Client) discoverProjectLocked(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if c.projectTestHook != nil {
+		c.projectTestHook()
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -85,9 +89,7 @@ func (c *Client) discoverProjectLocked(ctx context.Context) error {
 	case 0:
 		return fmt.Errorf("%w: %s", ErrProjectNotFound, c.region)
 	case 1:
-		c.projectID = projects[0].ID
-		c.projectUserID = projects[0].UserID
-		return nil
+		return c.cacheProject(ctx, projects[0], true)
 	default:
 		return fmt.Errorf("%w: %s", ErrProjectAmbiguous, c.region)
 	}
@@ -101,4 +103,31 @@ func IsProjectNotFound(err error) bool {
 // IsProjectAmbiguous reports whether project discovery found multiple projects.
 func IsProjectAmbiguous(err error) bool {
 	return errors.Is(err, ErrProjectAmbiguous)
+}
+
+func (c *Client) cacheProject(ctx context.Context, project Project, setID bool) error {
+	store := func() {
+		if setID {
+			c.projectID = project.ID
+		}
+		c.projectUserID = project.UserID
+	}
+	scope := transport.CredentialScopeOf(ctx)
+	if scope == nil {
+		store()
+		return nil
+	}
+	var result error
+	scope.WithFinalSnapshot(func(values, _ []string, _ bool, err error) {
+		if err != nil {
+			result = err
+			return
+		}
+		if scopedValueReflects(reflect.ValueOf(project), values, true) {
+			result = &APIError{Operation: "project.ListProjects", Code: "InvalidResponse", Message: "response withheld because credential safety could not be confirmed"}
+			return
+		}
+		store()
+	})
+	return result
 }

@@ -858,7 +858,7 @@ func TestCreateQuotaExhaustionAfterSendBlocksRetries(t *testing.T) {
 				t.Fatalf("out=%+v err=%v sends=%d", out, err, s.mutations.Load())
 			}
 			_, err = c.CreateNotificationQuota(context.Background(), &CreateNotificationQuotaInput{Kind: "Email", NoWait: noWait})
-			if !errors.Is(err, core.ErrNotSettled) || !errors.Is(err, transport.ErrCredentialLimit) || s.mutations.Load() != 1 {
+			if !errors.Is(err, core.ErrNotSettled) || !errors.Is(err, transport.ErrCredentialLimit) || !strings.Contains(err.Error(), "reconcile reads and inspect billing before another write") || s.mutations.Load() != 1 {
 				t.Fatalf("repeat err=%v sends=%d", err, s.mutations.Load())
 			}
 		})
@@ -882,7 +882,7 @@ func TestQuotaExhaustionDecisionOverridesEarlierAPIClassification(t *testing.T) 
 	var err error = &core.APIError{Operation: "monitor.test", StatusCode: 403, Code: "Forbidden", Err: core.ErrPermission}
 	c.finalizeQuota(scope, "email", "monitor.test", &err, quotaWriteResult{sent: "yes"}, func(bool, []string) {})
 	var api *core.APIError
-	if !errors.Is(err, core.ErrNotSettled) || !errors.Is(err, transport.ErrCredentialLimit) || !errors.Is(err, core.ErrPermission) || !errors.As(err, &api) || api.Code != "InvalidResponse" || api.Retryable {
+	if !errors.Is(err, core.ErrNotSettled) || !errors.Is(err, transport.ErrCredentialLimit) || errors.Is(err, core.ErrPermission) || !errors.As(err, &api) || api.Code != "InvalidResponse" || api.Retryable {
 		t.Fatalf("err=%v api=%+v", err, api)
 	}
 }

@@ -9,13 +9,13 @@ import (
 	"danny.vn/vngcloud/internal/transport"
 )
 
-func TestScopedScreensValuesWithoutRejectingJSONKeys(t *testing.T) {
+func TestScopedScreensMapKeysAndValues(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		value   map[string]string
 		wantErr bool
 	}{
-		{"key", map[string]string{"Items": "safe"}, false},
+		{"key", map[string]string{"Items": "safe"}, true},
 		{"value", map[string]string{"safe": "Items"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -26,6 +26,17 @@ func TestScopedScreensValuesWithoutRejectingJSONKeys(t *testing.T) {
 				t.Fatalf("out=%v err=%v", out, err)
 			}
 		})
+	}
+}
+
+func TestScopedAllowsCredentialMatchingStructFieldName(t *testing.T) {
+	ctx, scope := transport.WithCredentialScope(context.Background())
+	_, _ = scope.Observe("Items")
+	out, err := Scoped(ctx, "test.Read", func(context.Context) (*struct{ Items string }, error) {
+		return &struct{ Items string }{Items: "safe"}, nil
+	})
+	if err != nil || out == nil {
+		t.Fatalf("out=%v err=%v", out, err)
 	}
 }
 

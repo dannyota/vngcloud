@@ -9,13 +9,20 @@ import (
 )
 
 type credentialOutcomeCause struct {
-	safe     error
-	original error
+	safe        error
+	original    error
+	invalidated bool
 }
 
 func (e *credentialOutcomeCause) Error() string { return e.safe.Error() }
 func (e *credentialOutcomeCause) Unwrap() error { return e.safe }
 func (e *credentialOutcomeCause) Is(target error) bool {
+	if e.invalidated {
+		switch target {
+		case ErrNotFound, ErrPermission, ErrAuth, ErrRateLimited, ErrProjectNotFound, ErrProjectAmbiguous, ErrFailed, ErrHistoryIncomplete, ErrPriceAboveMax, ErrUnpriced:
+			return false
+		}
+	}
 	return errors.Is(e.original, target)
 }
 
@@ -128,7 +135,7 @@ func FinalizeSnapshot(op string, scopeErr error, sent bool, resultErr *error, cl
 	if sent {
 		cause = errors.Join(ErrNotSettled, cause)
 	}
-	*resultErr = &APIError{Operation: op, Code: "InvalidResponse", Message: "credential observation failed; response withheld", Err: &credentialOutcomeCause{safe: cause, original: *resultErr}}
+	*resultErr = &APIError{Operation: op, Code: "InvalidResponse", Message: "credential observation failed; response withheld", Err: &credentialOutcomeCause{safe: cause, original: *resultErr, invalidated: true}}
 	if clear != nil {
 		clear()
 	}

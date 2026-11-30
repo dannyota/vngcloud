@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"danny.vn/vngcloud"
 	"danny.vn/vngcloud/internal/core"
 	"danny.vn/vngcloud/internal/transport"
 )
@@ -39,5 +40,33 @@ func TestEndpointFinalizationUsesMutationEvidence(t *testing.T) {
 				t.Fatalf("out=%v err=%v", out, err)
 			}
 		})
+	}
+}
+
+func TestExhaustedScopeDoesNotReportNotFound(t *testing.T) {
+	ctx, scope := transport.WithCredentialScope(context.Background())
+	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/vnetwork/v1/regions" {
+			_, _ = w.Write([]byte(`{"data":[{"uuid":"zone-a","name":"hcm-3"}]}`))
+			return
+		}
+		_, _ = scope.Observe(strings.Repeat("x", (1<<20)+1))
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"message":"missing"}`))
+	}))
+	_, err := c.GetEndpoint(ctx, &GetEndpointInput{EndpointID: "endpoint-1"})
+	if vngcloud.IsNotFound(err) || !errors.Is(err, transport.ErrCredentialLimit) {
+		t.Fatalf("err=%v notFound=%t", err, vngcloud.IsNotFound(err))
+	}
+}
+
+func TestExhaustedScopeDropsEarlierNotFound(t *testing.T) {
+	ctx, scope := transport.WithCredentialScope(context.Background())
+	_, _ = scope.Observe(strings.Repeat("x", (1<<20)+1))
+	_, err := core.Scoped(ctx, "network.test", func(context.Context) (*GetEndpointOutput, error) {
+		return nil, &core.APIError{StatusCode: http.StatusNotFound, Err: core.ErrNotFound}
+	})
+	if vngcloud.IsNotFound(err) || !errors.Is(err, transport.ErrCredentialLimit) {
+		t.Fatalf("err=%v notFound=%t", err, vngcloud.IsNotFound(err))
 	}
 }
