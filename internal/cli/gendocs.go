@@ -378,7 +378,9 @@ func renderCLIPage(services []docService) string {
 		"such as `Page` and `TotalItem` beside it, so a `--query` for a list starts with `Items[...]`: " +
 		"`--query \"Items[].Name\"`. `--output table` and `--output text` show the rows of `Items` without " +
 		"the wrapper. Tables exceeding 100 columns, 1,000,000 cells, or a projected 64 MiB are refused; " +
-		"use `--output json` for larger results. If a write succeeded, do not rerun it.\n\n")
+		"use `--output json` for larger results. If a write succeeded, do not rerun it. " +
+		"JSON output is always valid UTF-8: invalid bytes or lone surrogates in API strings print as U+FFFD. " +
+		"JSON output without `--query` keeps the exact digits of numbers.\n\n")
 
 	b.WriteString("Storage list-objects returns one page with `Items`, `CommonPrefixes`, `MaxKeys`, `IsTruncated`, and `NextContinuationToken`. `MaxKeys` bounds the combined entries and is not a total. Table/text output shows item rows; query page fields explicitly or use JSON to retain the full envelope. Continue only with `IsTruncated` and its opaque token under unchanged filters. No automatic pagination or cross-page snapshot is provided. See [Storage](CLI-Storage.md#list-objects).\n\n")
 	b.WriteString("Storage copy-object uses --replace --yes for one native server-side copy, retaining the source. --output and --query expose only accepted `ETag`, `LastModified`, `VersionID`, `SourceVersionID`, and `ServerSideEncryption`, plus credential-redacted `SourceBucket`, `SourceKey`, `Bucket`, and `Key`. Unsafe or absent timestamps stay JSON null; accepted timestamps are UTC. Controls are escaped across formats and queries. No object bytes, content length, or local checksum are reported. See [Storage](CLI-Storage.md#copy-object) and [Storage Object Copy](Storage-Objects-Copy.md).\n\n")
@@ -387,7 +389,8 @@ func renderCLIPage(services []docService) string {
 		"`--cli-input-json file://input.json`: a JSON object whose keys are that operation's Input fields, " +
 		"matched by their exact, case-sensitive Go name (`ServerID`, never `serverid` or `serverID`). A flag " +
 		"given on the same command line is applied after it and wins for that field. Trailing data after the " +
-		"JSON value, and a key that names no field, are both usage errors.\n\n")
+		"JSON value, a key that names no field, and a key repeated at any depth (including a case variant of the same field) " +
+		"are usage errors (exit 2); a repeated key is never merged. `--document-file` follows the same duplicate-key rule.\n\n")
 
 	b.WriteString("## Exit codes\n\n")
 	b.WriteString("| Code | Meaning |\n|-|-|\n")

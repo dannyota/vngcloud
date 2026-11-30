@@ -89,57 +89,52 @@ func (e *jsonEncoder) encodeRawJSON(raw []byte) error {
 	if err != nil {
 		return fmt.Errorf("cli: encoding json.RawMessage: %w", err)
 	}
+	inString := false
 	for i := 0; i < len(data); {
-		if data[i] != '"' {
+		if !inString {
+			if data[i] == '"' {
+				inString = true
+			}
 			e.buf = append(e.buf, data[i])
 			i++
 			continue
 		}
-		start := i
-		i++
-		invalid := false
-		for i < len(data) {
-			if data[i] == '\\' {
-				if data[i+1] == 'u' {
-					code, _ := strconv.ParseUint(string(data[i+2:i+6]), 16, 16)
-					if code >= 0xd800 && code <= 0xdbff {
-						if i+12 <= len(data) && data[i+6] == '\\' && data[i+7] == 'u' {
-							next, _ := strconv.ParseUint(string(data[i+8:i+12]), 16, 16)
-							if next >= 0xdc00 && next <= 0xdfff {
-								i += 12
-								continue
-							}
-						}
-						invalid = true
-					} else if code >= 0xdc00 && code <= 0xdfff {
-						invalid = true
-					}
-					i += 6
-					continue
-				}
+		if data[i] == '"' {
+			inString = false
+			e.buf = append(e.buf, data[i])
+			i++
+			continue
+		}
+		if data[i] == '\\' {
+			if data[i+1] != 'u' {
+				e.buf = append(e.buf, data[i:i+2]...)
 				i += 2
 				continue
 			}
-			if data[i] == '"' {
-				i++
-				break
+			code, _ := strconv.ParseUint(string(data[i+2:i+6]), 16, 16)
+			if code >= 0xd800 && code <= 0xdbff && i+12 <= len(data) && data[i+6] == '\\' && data[i+7] == 'u' {
+				next, _ := strconv.ParseUint(string(data[i+8:i+12]), 16, 16)
+				if next >= 0xdc00 && next <= 0xdfff {
+					e.buf = append(e.buf, data[i:i+12]...)
+					i += 12
+					continue
+				}
 			}
-			i++
-		}
-		token := data[start:i]
-		if !invalid && utf8.Valid(token) {
-			e.buf = append(e.buf, token...)
+			if code >= 0xd800 && code <= 0xdfff {
+				e.buf = append(e.buf, "�"...)
+			} else {
+				e.buf = append(e.buf, data[i:i+6]...)
+			}
+			i += 6
 			continue
 		}
-		var value string
-		if err := json.Unmarshal(token, &value); err != nil {
-			return err
+		r, n := utf8.DecodeRune(data[i:])
+		if r == utf8.RuneError && n == 1 {
+			e.buf = append(e.buf, "�"...)
+		} else {
+			e.buf = append(e.buf, data[i:i+n]...)
 		}
-		encoded, err := json.Marshal(value)
-		if err != nil {
-			return err
-		}
-		e.buf = append(e.buf, encoded...)
+		i += n
 	}
 	return nil
 }

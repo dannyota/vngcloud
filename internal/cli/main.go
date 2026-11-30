@@ -163,21 +163,8 @@ func monitorSyntheticMutationOp(op Op[monitor.Client]) Op[monitor.Client] {
 		if query != "" || cmd.Flags().Changed("query") {
 			return newUsageError("--query is unavailable for quota mutation outcomes")
 		}
-		raw, _ := cmd.Flags().GetString("cli-input-json")
-		values, err := cliInputJSONBytes(raw)
-		if err != nil {
-			return err
-		}
-		var fields map[string]json.RawMessage
-		if len(values) > 0 {
-			if err := json.Unmarshal(values, &fields); err != nil {
-				return newUsageError("invalid JSON input")
-			}
-		}
-		explicit := cmd.Flags().Changed("max-price")
-		if value, ok := fields["MaxPrice"]; ok && string(value) != "null" {
-			explicit = true
-		}
+		presence, _ := cmd.Context().Value(inputPresenceKey{}).(map[string]bool)
+		explicit := cmd.Flags().Changed("max-price") || presence["MaxPrice"]
 		if !explicit {
 			return newUsageError("explicit --max-price or JSON MaxPrice is required, including zero")
 		}
