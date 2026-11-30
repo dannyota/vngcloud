@@ -442,10 +442,16 @@ func buildLogProjectOrderBody(op string, in *CreateLogProjectInput, classes []Lo
 		gb = retention.MinSize
 	}
 
+	quantity := gb * days
+	minInt := -int(^uint(0)>>1) - 1
+	if days != 0 && (quantity/days != gb || (gb == minInt && days == -1)) {
+		return logProjectOrderBody{}, fmt.Errorf("%w: %s GBPerDay and RetentionDays produce an overflowing quantity", core.ErrInvalidInput, op)
+	}
+
 	return logProjectOrderBody{
 		RedirectURL:        logProjectRedirectURL,
 		PackageID:          retention.PackageID,
-		Quantity:           gb * days,
+		Quantity:           quantity,
 		BuyWith:            map[string]any{},
 		MonthPeriod:        1,
 		ProjectName:        in.Name,

@@ -897,3 +897,31 @@ func TestDeleteLogProjectNoWaitPurgeBothNotFoundReturnsNotFound(t *testing.T) {
 		t.Fatalf("requests = %d, want 2 (delete and purge)", requests.Load())
 	}
 }
+
+func TestLogProjectOverflowNeverPosts(t *testing.T) {
+	for _, create := range []bool{false, true} {
+		t.Run(fmt.Sprintf("create=%t", create), func(t *testing.T) {
+			client := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/log-api/v1/projects":
+					_, _ = w.Write([]byte(noExistingLogProjectsPage))
+				case "/billing-api/v2/log/quota-class":
+					testutil.WriteFixture(t, w, "../testdata/monitor/ListLogProjectClasses.json")
+				default:
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusInternalServerError)
+				}
+			}))
+			in := &CreateLogProjectInput{Name: "app", Class: LogProjectClassPro, RetentionDays: 7, GBPerDay: int(^uint(0) >> 1), NoWait: true}
+			var err error
+			if create {
+				_, err = client.CreateLogProject(context.Background(), in)
+			} else {
+				_, err = client.QuoteCreateLogProject(context.Background(), in)
+			}
+			if !errors.Is(err, core.ErrInvalidInput) {
+				t.Fatalf("overflow error = %v", err)
+			}
+		})
+	}
+}

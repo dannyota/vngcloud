@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 
 	"danny.vn/vngcloud/internal/core"
 	"danny.vn/vngcloud/internal/transport"
@@ -52,27 +51,10 @@ func redactChannelSecrets(err error, secrets []string) error {
 	return &redacted
 }
 
-// channelDeleteNotFoundPhrase is the lowercased text GreenNode's delete
-// endpoint sends in a 400 body for a channel that no longer exists
-// ("Notification with id <id> is not found"), unlike every other not-found
-// response in this package, which is a 404. mapChannelDeleteNotFound
-// requires this phrase together with the channel's own ID, so an unrelated
-// 400 not-found response (a different resource, or a different channel ID
-// from a stale retry) is not misreported as this channel's not-found.
-const channelDeleteNotFoundPhrase = "notification with id"
-
-// mapChannelDeleteNotFound rewraps a 400 APIError from DeleteChannel, whose
-// message contains both channelDeleteNotFoundPhrase and channelID, into the
-// SDK's ordinary not-found sentinel, the same one every other channel
-// operation returns for an unknown id. The original *core.APIError stays in
-// the returned error's chain, so errors.As against it still works alongside
-// errors.Is against core.ErrNotFound. Any other error, including a 400 for a
-// different reason or naming a different channel, passes through unchanged.
 func mapChannelDeleteNotFound(op, channelID string, err error) error {
 	var apiErr *core.APIError
 	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusBadRequest {
-		lower := strings.ToLower(apiErr.Message)
-		if strings.Contains(lower, channelDeleteNotFoundPhrase) && strings.Contains(lower, strings.ToLower(channelID)) {
+		if core.MatchMessageID(apiErr.Message, "notification with id ", " is not found", channelID) {
 			return fmt.Errorf("%w: %s: channel %s: %w", core.ErrNotFound, op, channelID, apiErr)
 		}
 	}

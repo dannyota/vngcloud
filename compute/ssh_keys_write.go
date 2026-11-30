@@ -229,27 +229,10 @@ func (c *Client) CreateSSHKey(ctx context.Context, in *CreateSSHKeyInput) (out *
 	}, nil
 }
 
-// sshKeyDeleteNotFoundPhrase is the lowercased text GreenNode's delete
-// endpoint sends in a 400 body for a key that no longer exists ("Cannot get
-// ssh key with id <id>"), unlike every other unknown-id response in this
-// package, which is a 404. mapSSHKeyDeleteNotFound requires this phrase
-// together with the key's own ID, so an unrelated 400 (a different reason,
-// or a different key ID from a stale retry) is not misreported as this
-// key's not-found.
-const sshKeyDeleteNotFoundPhrase = "cannot get ssh key with id"
-
-// mapSSHKeyDeleteNotFound rewraps a 400 APIError from DeleteSSHKey, whose
-// message contains both sshKeyDeleteNotFoundPhrase and sshKeyID, into the
-// SDK's ordinary not-found sentinel, the same one GetSSHKey returns for an
-// unknown id. The original *core.APIError stays in the returned error's
-// chain, so errors.As against it still works alongside errors.Is against
-// core.ErrNotFound. Any other error, including a 400 for a different
-// reason or naming a different key, passes through unchanged.
 func mapSSHKeyDeleteNotFound(op, sshKeyID string, err error) error {
 	var apiErr *core.APIError
 	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusBadRequest {
-		lower := strings.ToLower(apiErr.Message)
-		if strings.Contains(lower, sshKeyDeleteNotFoundPhrase) && strings.Contains(lower, strings.ToLower(sshKeyID)) {
+		if core.MatchMessageID(apiErr.Message, "cannot get ssh key with id ", "", sshKeyID) {
 			return fmt.Errorf("%w: %s: ssh key %s: %w", core.ErrNotFound, op, sshKeyID, apiErr)
 		}
 	}

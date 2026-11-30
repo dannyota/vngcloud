@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -35,8 +36,8 @@ func CheckPathID(op, field, value string) error {
 	if pathIDPattern.MatchString(value) {
 		return nil
 	}
-	return fmt.Errorf("%w: %s requires %s to match %s, got %q",
-		ErrInvalidInput, op, field, pathIDPattern.String(), truncateForError(value))
+	return fmt.Errorf("%w: %s requires %s to match %s",
+		ErrInvalidInput, op, field, pathIDPattern.String())
 }
 
 var typeIDPattern = regexp.MustCompile("^[A-Za-z0-9_-]+$")
@@ -49,28 +50,26 @@ func CheckTypeID(op, field, value string) error {
 	if typeIDPattern.MatchString(value) {
 		return nil
 	}
-	return fmt.Errorf("%w: %s requires %s to match %s, got %q",
-		ErrInvalidInput, op, field, typeIDPattern.String(), truncateForError(value))
+	return fmt.Errorf("%w: %s requires %s to match %s",
+		ErrInvalidInput, op, field, typeIDPattern.String())
 }
 
 // CheckDate returns an error wrapping ErrInvalidInput when value is not a
 // valid YYYY-MM-DD date, the only format the API's date fields take.
 func CheckDate(op, field, value string) error {
 	if _, err := time.Parse("2006-01-02", value); err != nil {
-		return fmt.Errorf("%w: %s requires %s to be a YYYY-MM-DD date, got %q",
-			ErrInvalidInput, op, field, truncateForError(value))
+		return fmt.Errorf("%w: %s requires %s to be a YYYY-MM-DD date",
+			ErrInvalidInput, op, field)
 	}
 	return nil
 }
 
-// truncateForError caps an echoed input value at 64 bytes, so an error
-// message never repeats an oversized or abusive value back to the caller.
-func truncateForError(value string) string {
-	const maxEchoLen = 64
-	if len(value) <= maxEchoLen {
-		return value
+//nolint:revive
+func MatchMessageID(message, prefix, suffix, id string) bool {
+	if len(message) < len(prefix)+len(suffix) || !strings.EqualFold(message[:len(prefix)], prefix) || !strings.EqualFold(message[len(message)-len(suffix):], suffix) {
+		return false
 	}
-	return value[:maxEchoLen]
+	return strings.EqualFold(message[len(prefix):len(message)-len(suffix)], id)
 }
 
 // CheckRequiredFields returns an error wrapping ErrInvalidInput for the first
