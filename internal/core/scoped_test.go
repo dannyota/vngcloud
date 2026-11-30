@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -94,5 +95,32 @@ func TestScopedReadFinalizesInheritedScope(t *testing.T) {
 	var api *APIError
 	if out != nil || !errors.Is(err, transport.ErrCredentialLimit) || errors.Is(err, ErrNotSettled) || !errors.As(err, &api) || api.Code != "InvalidResponse" {
 		t.Fatalf("out=%v err=%v", out, err)
+	}
+}
+
+func TestScopedScreensIntegerCredentials(t *testing.T) {
+	for _, value := range []any{int(12345), int8(12), int16(12345), int32(12345), int64(12345), uint(12345), uint8(12), uint16(12345), uint32(12345), uint64(12345), uintptr(12345)} {
+		credential := "12345"
+		if value == int8(12) || value == uint8(12) {
+			credential = "12"
+		}
+		if !scopedValueReflects(reflect.ValueOf(value), []string{credential}, true) {
+			t.Errorf("numeric reflection missed %T %v", value, value)
+		}
+		ctx, scope := transport.WithCredentialScope(context.Background())
+		_, _ = scope.Observe(credential)
+		out, err := Scoped(ctx, "test.Read", func(context.Context) (*any, error) { return &value, nil })
+		if out != nil || err == nil {
+			t.Errorf("value=%T %v out=%v err=%v", value, value, out, err)
+		}
+	}
+}
+
+func TestScopedExhaustionUsesOnlySendEvidenceForNotSettled(t *testing.T) {
+	ctx, scope := transport.WithCredentialScope(context.Background())
+	_, _ = scope.Observe(strings.Repeat("x", (1<<20)+1))
+	_, err := Scoped(ctx, "test.Read", func(context.Context) (*string, error) { return nil, ErrNotSettled }, func(_ []string, _ bool, _ bool, _ **string, err *error) { *err = errors.Join(*err, ErrNotSettled) })
+	if errors.Is(err, ErrNotSettled) || !errors.Is(err, transport.ErrCredentialLimit) {
+		t.Fatalf("err=%v", err)
 	}
 }

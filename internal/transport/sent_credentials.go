@@ -8,6 +8,12 @@ import (
 
 type credentialScreenKey struct{}
 type privateResponsesKey struct{}
+type scopedOperationKey struct{}
+
+// WithScopedOperation marks the owner of a credential scope.
+func WithScopedOperation(ctx context.Context, op string) context.Context {
+	return context.WithValue(ctx, scopedOperationKey{}, op)
+}
 
 //nolint:revive // Marks sensitive operation responses internally.
 func WithPrivateResponses(ctx context.Context) context.Context {
@@ -55,7 +61,8 @@ func (r *Request) observeCredential(ctx context.Context, credential string) erro
 	}
 	_, screened := ctx.Value(credentialScreenKey{}).(func([]string) error)
 	private, _ := ctx.Value(privateResponsesKey{}).(bool)
-	if screened || private || len(privateValues) > 0 {
+	outerOp, _ := ctx.Value(scopedOperationKey{}).(string)
+	if screened || private || len(privateValues) > 0 || (outerOp != "" && outerOp != r.Operation) {
 		r.Sensitive = true
 	}
 	r.Redact = append([]string(nil), r.Redact...)

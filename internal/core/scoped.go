@@ -23,8 +23,16 @@ func scopedValueReflects(value reflect.Value, values []string, mapKeys bool) boo
 				return true
 			}
 		}
-	case reflect.Float32, reflect.Float64:
-		text := strconv.FormatFloat(value.Float(), 'g', -1, value.Type().Bits())
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr, reflect.Float32, reflect.Float64:
+		var text string
+		switch value.Kind() {
+		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+			text = strconv.FormatInt(value.Int(), 10)
+		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+			text = strconv.FormatUint(value.Uint(), 10)
+		default:
+			text = strconv.FormatFloat(value.Float(), 'g', -1, value.Type().Bits())
+		}
 		for _, credential := range values {
 			if credential != "" && strings.Contains(text, credential) {
 				return true
@@ -64,10 +72,11 @@ type scopedContextKey struct{}
 // Scoped starts or inherits a scope and finalizes an operation from one snapshot.
 func Scoped[T any](ctx context.Context, op string, call func(context.Context) (*T, error), finalizers ...ScopedFinalizer[T]) (out *T, err error) {
 	if ctx.Value(scopedContextKey{}) != nil {
-		return call(ctx)
+		return call(transport.WithPrivateResponses(ctx))
 	}
 	ctx, scope := transport.WithCredentialScope(ctx)
 	ctx = context.WithValue(ctx, scopedContextKey{}, true)
+	ctx = transport.WithScopedOperation(ctx, op)
 	defer FinalizeCredentialScope(scope, op, &err, func(values []string, sent bool, exhausted bool) {
 		guaranteedErr := err
 		for _, finalize := range finalizers {
@@ -77,6 +86,7 @@ func Scoped[T any](ctx context.Context, op string, call func(context.Context) (*
 			out = nil
 			if len(finalizers) > 0 {
 				err = errors.Join(guaranteedErr, err)
+				FinalizeSnapshot(op, transport.ErrCredentialLimit, sent, &err, nil)
 			}
 			return
 		}

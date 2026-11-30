@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"danny.vn/vngcloud/internal/core"
+	"danny.vn/vngcloud/internal/endpoints"
+	"danny.vn/vngcloud/internal/testutil"
 	"danny.vn/vngcloud/internal/transport"
 )
 
@@ -139,5 +142,56 @@ func TestPricingOperationsExhaustedScope(t *testing.T) {
 				t.Fatalf("cleared=%v err=%v", cleared, err)
 			}
 		})
+	}
+}
+
+func TestResizeVolumeDoesNotCaptureGuardRead(t *testing.T) {
+	var captures []string
+	c := New(testutil.NewConfigWithCapture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		routeResizeVolumeRequest(t, w, r, func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(volumeBodyWithSize("AVAILABLE", 10)))
+		}, nil, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusAccepted) })
+	}), func(c transport.Capture) { captures = append(captures, c.Operation) }))
+	if _, err := c.GetVolume(context.Background(), &GetVolumeInput{VolumeID: "volume-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(captures) != 1 || captures[0] != "volume.GetVolume" {
+		t.Fatalf("standalone captures=%v", captures)
+	}
+	captures = nil
+	if _, err := c.ResizeVolume(context.Background(), &ResizeVolumeInput{VolumeID: "volume-1", Size: 20, MaxPrice: 32000, NoWait: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range captures {
+		if op == "volume.GetVolume" {
+			t.Fatalf("nested captures=%v", captures)
+		}
+	}
+}
+
+type resizeExhaustingTokens struct{ calls int }
+
+func (s *resizeExhaustingTokens) Token(context.Context) (transport.Token, error) {
+	s.calls++
+	if s.calls >= 3 {
+		return transport.Token{AccessToken: strings.Repeat("x", (1<<20)+1)}, nil
+	}
+	return transport.Token{AccessToken: "safe-token"}, nil
+}
+func (*resizeExhaustingTokens) Invalidate(string) {}
+
+func TestResizeVolumeCredentialLimitBeforePutIsNotNotSettled(t *testing.T) {
+	var writes atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		routeResizeVolumeRequest(t, w, r, func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(volumeBodyWithSize("AVAILABLE", 10)))
+		}, nil, func(w http.ResponseWriter, _ *http.Request) { writes.Add(1); w.WriteHeader(http.StatusAccepted) })
+	}))
+	defer server.Close()
+	c := New(core.NewTestConfig("hcm-3", "project-1", endpoints.Set{VServer: server.URL + "/", Billing: server.URL + "/", Portal: server.URL + "/"}, transport.New(transport.Config{HTTPClient: server.Client(), TokenSource: &resizeExhaustingTokens{}})))
+	out, err := c.ResizeVolume(context.Background(), &ResizeVolumeInput{VolumeID: "volume-1", Size: 20, MaxPrice: 32000, NoWait: true})
+	var api *core.APIError
+	if out != nil || writes.Load() != 0 || !errors.Is(err, transport.ErrCredentialLimit) || errors.Is(err, core.ErrNotSettled) || !errors.As(err, &api) || api.Code != "InvalidResponse" {
+		t.Fatalf("out=%v writes=%d err=%v", out, writes.Load(), err)
 	}
 }

@@ -19,7 +19,7 @@ func (e *credentialOutcomeCause) Unwrap() error { return e.safe }
 func (e *credentialOutcomeCause) Is(target error) bool {
 	if e.invalidated {
 		switch target {
-		case ErrNotFound, ErrPermission, ErrAuth, ErrRateLimited, ErrProjectNotFound, ErrProjectAmbiguous, ErrFailed, ErrHistoryIncomplete, ErrPriceAboveMax, ErrUnpriced:
+		case ErrNotSettled, ErrNotFound, ErrPermission, ErrAuth, ErrRateLimited, ErrProjectNotFound, ErrProjectAmbiguous, ErrFailed, ErrHistoryIncomplete, ErrPriceAboveMax, ErrUnpriced:
 			return false
 		}
 	}

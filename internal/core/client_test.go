@@ -388,3 +388,17 @@ func TestProjectResolutionDoesNotCacheExhaustedScope(t *testing.T) {
 		})
 	}
 }
+
+func TestProjectCacheWithholdsNumericCredential(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"projects":[{"projectId":"project-1","region":"hcm-3","userId":12345}]}`))
+	}))
+	defer server.Close()
+	c := NewTestClient("hcm-3", "", endpoints.Set{VServer: server.URL + "/"}, transport.New(transport.Config{HTTPClient: server.Client()}))
+	ctx, scope := transport.WithCredentialScope(context.Background())
+	c.projectTestHook = func() { _, _ = scope.Observe("12345") }
+	_, err := c.RequireProjectID(ctx)
+	if err == nil || c.projectID != "" || c.projectUserID != 0 {
+		t.Fatalf("err=%v id=%q user=%d", err, c.projectID, c.projectUserID)
+	}
+}
