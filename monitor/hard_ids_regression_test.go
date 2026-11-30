@@ -16,10 +16,12 @@ func TestChannelDeleteMessageIDExact(t *testing.T) {
 		{"Notification with id key-10 is not found", false},
 		{"Notification with id xkey-1 is not found", false},
 	} {
-		err := mapChannelDeleteNotFound("op", "key-1", &core.APIError{StatusCode: 400, Message: tc.message})
-		if errors.Is(err, core.ErrNotFound) != tc.found {
-			t.Errorf("%q: %v", tc.message, err)
-		}
+		t.Run(tc.message, func(t *testing.T) {
+			err := mapChannelDeleteNotFound("op", "key-1", &core.APIError{StatusCode: 400, Message: tc.message})
+			if errors.Is(err, core.ErrNotFound) != tc.found {
+				t.Errorf("%q: %v", tc.message, err)
+			}
+		})
 	}
 }
 

@@ -1113,12 +1113,10 @@ func TestDeleteChannelTwiceKeepsAPIErrorInChain(t *testing.T) {
 	}
 }
 
-// TestDeleteChannelMatchIsCaseInsensitive checks the not-found match still
-// works when the server's own casing of "notification with id" differs.
-func TestDeleteChannelMatchIsCaseInsensitive(t *testing.T) {
+func TestDeleteChannelPhraseMatchIsCaseInsensitive(t *testing.T) {
 	client := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write([]byte(`{"message":"NOTIFICATION WITH ID CH-1 IS NOT FOUND"}`))
+		_, _ = w.Write([]byte(`{"message":"NOTIFICATION WITH ID ch-1 IS NOT FOUND"}`))
 	}))
 
 	_, err := client.DeleteChannel(context.Background(), &DeleteChannelInput{ChannelID: "ch-1"})

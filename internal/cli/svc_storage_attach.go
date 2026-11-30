@@ -3,19 +3,14 @@ package cli
 import (
 	"context"
 	"fmt"
-	"regexp"
 
 	"github.com/spf13/cobra"
 
+	"danny.vn/vngcloud/internal/core"
 	"danny.vn/vngcloud/storage"
 )
 
 const serviceAccountIDFlagName = "service-account-id"
-
-// serviceAccountIDPattern is the ID shape the SDK accepts for a path segment.
-// create-s3-key checks it before the create, since a refused attach would
-// otherwise cost a key.
-var serviceAccountIDPattern = regexp.MustCompile("^[A-Za-z0-9-]+$")
 
 func registerCreateS3KeyFlags(cmd *cobra.Command) {
 	registerSecretFileFlag(cmd)
@@ -31,9 +26,8 @@ func guardCreateS3Key(cmd *cobra.Command, in any) error {
 		return nil
 	}
 	id, _ := cmd.Flags().GetString(serviceAccountIDFlagName)
-	if !serviceAccountIDPattern.MatchString(id) {
-		return newUsageError("--%s must be a service account ID of letters, digits, and hyphens, got %q",
-			serviceAccountIDFlagName, id)
+	if err := core.CheckPathID("create-s3-key", "--"+serviceAccountIDFlagName, id); err != nil {
+		return newUsageError("%s", err)
 	}
 	return nil
 }

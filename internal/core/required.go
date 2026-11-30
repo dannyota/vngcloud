@@ -36,8 +36,7 @@ func CheckPathID(op, field, value string) error {
 	if pathIDPattern.MatchString(value) {
 		return nil
 	}
-	return fmt.Errorf("%w: %s requires %s to match %s",
-		ErrInvalidInput, op, field, pathIDPattern.String())
+	return InvalidInput(op, field, "to match "+pathIDPattern.String())
 }
 
 var typeIDPattern = regexp.MustCompile("^[A-Za-z0-9_-]+$")
@@ -50,26 +49,30 @@ func CheckTypeID(op, field, value string) error {
 	if typeIDPattern.MatchString(value) {
 		return nil
 	}
-	return fmt.Errorf("%w: %s requires %s to match %s",
-		ErrInvalidInput, op, field, typeIDPattern.String())
+	return InvalidInput(op, field, "to match "+typeIDPattern.String())
 }
 
 // CheckDate returns an error wrapping ErrInvalidInput when value is not a
 // valid YYYY-MM-DD date, the only format the API's date fields take.
 func CheckDate(op, field, value string) error {
 	if _, err := time.Parse("2006-01-02", value); err != nil {
-		return fmt.Errorf("%w: %s requires %s to be a YYYY-MM-DD date",
-			ErrInvalidInput, op, field)
+		return InvalidInput(op, field, "to be a YYYY-MM-DD date")
 	}
 	return nil
 }
 
-//nolint:revive
+//nolint:revive // Internal helper is described by its callers.
+func InvalidInput(op, field, expected string) error {
+	return fmt.Errorf("%w: %s requires %s %s", ErrInvalidInput, op, field, expected)
+}
+
+//nolint:revive // Internal helper is described by its callers.
 func MatchMessageID(message, prefix, suffix, id string) bool {
 	if len(message) < len(prefix)+len(suffix) || !strings.EqualFold(message[:len(prefix)], prefix) || !strings.EqualFold(message[len(message)-len(suffix):], suffix) {
 		return false
 	}
-	return strings.EqualFold(message[len(prefix):len(message)-len(suffix)], id)
+	actual := message[len(prefix) : len(message)-len(suffix)]
+	return pathIDPattern.MatchString(actual) && actual == id
 }
 
 // CheckRequiredFields returns an error wrapping ErrInvalidInput for the first

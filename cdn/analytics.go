@@ -210,14 +210,14 @@ func rangeBody(op string, rg *Range) (map[string]any, error) {
 	case rg.From == "" || rg.To == "":
 		return nil, fmt.Errorf("%w: %s requires Period, or both From and To", core.ErrInvalidInput, op)
 	}
-	from, err := time.Parse("2006-01-02", rg.From)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %s requires From to be a YYYY-MM-DD date, got %q", core.ErrInvalidInput, op, limitMessage(rg.From))
+	if err := core.CheckDate(op, "From", rg.From); err != nil {
+		return nil, err
 	}
-	to, err := time.Parse("2006-01-02", rg.To)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %s requires To to be a YYYY-MM-DD date, got %q", core.ErrInvalidInput, op, limitMessage(rg.To))
+	if err := core.CheckDate(op, "To", rg.To); err != nil {
+		return nil, err
 	}
+	from, _ := time.Parse("2006-01-02", rg.From)
+	to, _ := time.Parse("2006-01-02", rg.To)
 	if to.Before(from) {
 		return nil, fmt.Errorf("%w: %s requires To not before From", core.ErrInvalidInput, op)
 	}
