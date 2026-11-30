@@ -61,12 +61,12 @@ func CheckDate(op, field, value string) error {
 	return nil
 }
 
-//nolint:revive // Internal helper is described by its callers.
+// InvalidInput returns ErrInvalidInput naming op, field and expected form, without the rejected value.
 func InvalidInput(op, field, expected string) error {
 	return fmt.Errorf("%w: %s requires %s %s", ErrInvalidInput, op, field, expected)
 }
 
-//nolint:revive // Internal helper is described by its callers.
+// MatchMessageID matches the prefix and suffix case-insensitively and the path-safe ID byte-for-byte.
 func MatchMessageID(message, prefix, suffix, id string) bool {
 	if len(message) < len(prefix)+len(suffix) || !strings.EqualFold(message[:len(prefix)], prefix) || !strings.EqualFold(message[len(message)-len(suffix):], suffix) {
 		return false

@@ -355,7 +355,8 @@ const logProjectRedirectURL = "https://vmonitor.console.vngcloud.vn/quota-usages
 //
 // Class empty sends LogProjectClassBasic. RetentionDays 0 picks the class's
 // only retention option; a class with more than one needs RetentionDays to
-// name one, in days. GBPerDay 0 sends the chosen option's minimum size, in
+// name one, in days. An int overflow in GBPerDay * RetentionDays returns ErrInvalidInput before the price or order POST.
+// GBPerDay 0 sends the chosen option's minimum size, in
 // GB per day. MaxPrice bounds CreateLogProject's own order, in VND a month,
 // default 0; QuoteCreateLogProject ignores it. NoWait is CreateLogProject's
 // too. The server checks the name pattern and the GBPerDay and
