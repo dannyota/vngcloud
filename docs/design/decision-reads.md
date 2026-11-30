@@ -1,6 +1,6 @@
 # Decision reads
 
-Status: Proposed, pending design review.
+Status: Accepted. Owner decision: fail closed.
 
 Use one internal transport and core mechanism for reads that decide
 whether a write can run or has settled, and reads that supply a later request.
