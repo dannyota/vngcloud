@@ -26,7 +26,7 @@ type AttachGroupPolicyOutput struct{}
 // The guard reads first and blocks the mutation when it refuses: ErrSelfChange if
 // the change would affect the caller's own rights (GroupID is a group the
 // caller belongs to), or ErrPrivilegedChange if the policy is privileged or
-// the target group otherwise holds one.
+// the target group otherwise holds one or has a protected member.
 //
 // It is a plain POST, retried by the transport only after a 429 or a failed
 // dial (ADR 0002 rule 2): a repeat is visible as the server's own Conflict.
@@ -76,7 +76,8 @@ type DetachGroupPolicyOutput struct{}
 //
 // The guard reads first and blocks the mutation when it refuses: ErrSelfChange if
 // the change would affect the caller's own rights, or ErrPrivilegedChange if
-// the policy is privileged or the target group holds one. The design refuses
+// the policy is privileged, the target group holds one, or the group has a
+// protected member. The design refuses
 // a privileged policy's detach the same as its attach.
 //
 // DELETE is idempotent and keeps the transport's own retries; a retried

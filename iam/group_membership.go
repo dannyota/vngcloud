@@ -26,7 +26,8 @@ type AddUserToGroupOutput struct{}
 // The guard reads first and blocks the mutation when it refuses: ErrSelfChange if
 // the change would affect the caller's own rights (UserID is the caller, or
 // GroupID is a group the caller already belongs to), or ErrPrivilegedChange
-// if the user or the group otherwise holds a privileged policy.
+// if the user or the group otherwise holds a privileged policy, or the
+// group has a protected member.
 //
 // It is a plain POST, retried by the transport only after a 429 or a failed
 // dial (ADR 0002 rule 2): a repeat is visible as the server's own Conflict.
@@ -75,7 +76,8 @@ type RemoveUserFromGroupOutput struct{}
 //
 // The guard reads first and blocks the mutation when it refuses: ErrSelfChange if
 // the change would affect the caller's own rights, or ErrPrivilegedChange if
-// the user or the group otherwise holds a privileged policy. The design
+// the user or the group otherwise holds a privileged policy, or the group
+// has a protected member. The design
 // refuses a protected user or group the same way for a remove as for an add.
 //
 // DELETE is idempotent and keeps the transport's own retries; a retried

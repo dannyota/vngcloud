@@ -140,7 +140,8 @@ func wrapAmbiguousPolicyCreateErr(op string, err error) error {
 // UpdatePolicyInput fills nil fields from the policy's current state
 // before sending, because the API's PUT may replace the whole policy; see
 // guard.go and CreatePolicyInput's Statements note. PolicyID must not be
-// managed and must not be, or become, privileged; see guard.go.
+// managed, be or become privileged, or be attached to a protected principal
+// or a group with a protected member; see guard.go.
 type UpdatePolicyInput struct {
 	// PolicyID is required; use ASCII letters, digits, or hyphens.
 	PolicyID string `vngcloud:"required"`

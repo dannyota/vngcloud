@@ -110,8 +110,8 @@ func wrapAmbiguousServiceAccountCreateErr(op, name string, err error) error {
 }
 
 // UpdateServiceAccountInput sends only its non-nil fields. ServiceAccountID
-// must not be the caller and must not hold a privileged policy; see
-// guard.go.
+// must not hold a privileged policy. A service account caller cannot target
+// any service account; see guard.go.
 type UpdateServiceAccountInput struct {
 	// ServiceAccountID is required; use ASCII letters, digits, or hyphens.
 	ServiceAccountID string `vngcloud:"required"`
@@ -132,8 +132,9 @@ type updateServiceAccountBody struct {
 }
 
 // UpdateServiceAccount checks protection, updates the supplied fields, and
-// confirms the requested identity. An accepted update whose response handling
-// or confirmation fails retains a safe ID with ErrNotSettled.
+// confirms the requested identity. A service account caller receives
+// ErrSelfChange for any service account target. An accepted update whose
+// response handling or confirmation fails retains a safe ID with ErrNotSettled.
 func (c *Client) UpdateServiceAccount(ctx context.Context, in *UpdateServiceAccountInput) (*UpdateServiceAccountOutput, error) {
 	const op = "iam.UpdateServiceAccount"
 	if err := core.CheckRequired(op, in); err != nil {
@@ -184,8 +185,8 @@ func (c *Client) UpdateServiceAccount(ctx context.Context, in *UpdateServiceAcco
 }
 
 // DeleteServiceAccountInput identifies the service account to delete. It
-// must not be the caller and must not hold a privileged policy; see
-// guard.go.
+// must not hold a privileged policy. A service account caller cannot target
+// any service account; see guard.go.
 type DeleteServiceAccountInput struct {
 	// ServiceAccountID is required; use ASCII letters, digits, or hyphens.
 	ServiceAccountID string `vngcloud:"required"`
@@ -196,8 +197,8 @@ type DeleteServiceAccountInput struct {
 type DeleteServiceAccountOutput struct{}
 
 // DeleteServiceAccount deletes a service account. The guard runs first and
-// blocks deletion when it refuses: ErrSelfChange if ServiceAccountID is the
-// caller, or ErrPrivilegedChange if it holds a privileged policy. DELETE is
+// blocks deletion when it refuses: ErrSelfChange if the caller is a service
+// account, or ErrPrivilegedChange if the target holds a privileged policy. DELETE is
 // idempotent and keeps the transport's own retries.
 func (c *Client) DeleteServiceAccount(ctx context.Context, in *DeleteServiceAccountInput) (*DeleteServiceAccountOutput, error) {
 	const op = "iam.DeleteServiceAccount"
@@ -241,8 +242,8 @@ func (c *Client) DeleteServiceAccount(ctx context.Context, in *DeleteServiceAcco
 }
 
 // ResetServiceAccountSecretInput identifies the service account whose
-// client secret to reset. It must not be the caller and must not hold a
-// privileged policy; see guard.go.
+// client secret to reset. It must not hold a privileged policy. A service
+// account caller cannot target any service account; see guard.go.
 type ResetServiceAccountSecretInput struct {
 	// ServiceAccountID is required; use ASCII letters, digits, or hyphens.
 	ServiceAccountID string `vngcloud:"required"`
@@ -269,8 +270,8 @@ type resetServiceAccountSecretResponse struct {
 // get a usable value.
 //
 // The guard reads first and blocks the mutation when it refuses: ErrSelfChange if
-// ServiceAccountID is the caller, or ErrPrivilegedChange if it holds a
-// privileged policy.
+// the caller is a service account, or ErrPrivilegedChange if the target holds
+// a privileged policy.
 //
 // The request sets transport.Request.Sensitive, so the response never
 // reaches the configured response-capture hook, and a decode failure never
