@@ -7,8 +7,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+
+	"danny.vn/vngcloud"
 )
 
 func TestInvalidArgumentsDoNotEchoValues(t *testing.T) {
@@ -207,7 +210,7 @@ func TestCanceledRenameKeepsCLIExit(t *testing.T) {
 			err := writeAtomic(tc.ctx(), writeTarget{dir: dir, renamePath: filepath.Join(dir, "config")}, []byte("data"), func() error { return nil })
 			var stderr strings.Builder
 			printError(&stderr, err)
-			if !errors.Is(err, tc.want) || exitCode(err) != 1 || !strings.Contains(stderr.String(), "RequestFailed") {
+			if !errors.Is(err, tc.want) || exitCode(err) != 1 || !strings.Contains(stderr.String(), "InvalidConfig") || !errors.Is(err, vngcloud.ErrInvalidConfig) {
 				t.Fatalf("err=%v exit=%d stderr=%s", err, exitCode(err), stderr.String())
 			}
 		})
@@ -220,5 +223,52 @@ func TestCompletionNameAsValueIsNotCommand(t *testing.T) {
 	code := Main(context.Background(), []string{"configure", "set", "region", "__complete"}, strings.NewReader(""), &out, &stderr)
 	if code != 2 || !strings.Contains(stderr.String(), "region must") {
 		t.Fatalf("exit=%d stderr=%s", code, stderr.String())
+	}
+}
+
+func TestConfigureLstatFailureKeepsClass(t *testing.T) {
+	withCleanEnv(t)
+	path := filepath.Join(t.TempDir(), "distinctiveSecretCanary"+strings.Repeat("x", 300))
+	t.Setenv(envConfigFileVar, path)
+	_, _, err := configureTarget(envConfigFileVar, "config")
+	var stderr strings.Builder
+	printError(&stderr, err)
+	if exitCode(err) != 1 || !strings.Contains(stderr.String(), "RequestFailed") || strings.Contains(stderr.String(), "distinctiveSecretCanary") {
+		t.Fatalf("error=%v exit=%d stderr=%s", err, exitCode(err), stderr.String())
+	}
+}
+
+func TestMaskedConfigPathErrorMapping(t *testing.T) {
+	withCleanEnv(t)
+	const canary = "distinctiveSecretCanary"
+	root := t.TempDir()
+	longPath := filepath.Join(root, canary+strings.Repeat("x", 300))
+	t.Setenv(envConfigFileVar, longPath)
+	cases := []struct {
+		name    string
+		run     func() error
+		code    int
+		class   string
+		cause   error
+		invalid bool
+	}{
+		{"lstat", func() error { _, _, err := configureTarget(envConfigFileVar, "config"); return err }, 1, "RequestFailed", syscall.ENAMETOOLONG, false},
+		{"read", func() error { _, err := loadResolvedForEdit(longPath); return err }, 2, "InvalidConfig", syscall.ENAMETOOLONG, true},
+		{"create", func() error {
+			return writeAtomic(context.Background(), writeTarget{dir: filepath.Join(root, canary), renamePath: "config"}, nil, func() error { return nil })
+		}, 2, "InvalidConfig", os.ErrNotExist, true},
+		{"lock", func() error {
+			return safeConfigLockError(&os.PathError{Op: "open", Path: canary, Err: os.ErrPermission})
+		}, 1, "RequestFailed", os.ErrPermission, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.run()
+			var stderr strings.Builder
+			printError(&stderr, err)
+			if !errors.Is(err, tc.cause) || errors.Is(err, vngcloud.ErrInvalidConfig) != tc.invalid || exitCode(err) != tc.code || !strings.Contains(stderr.String(), tc.class) || strings.Contains(stderr.String(), canary) {
+				t.Fatalf("err=%v exit=%d stderr=%s", err, exitCode(err), stderr.String())
+			}
+		})
 	}
 }

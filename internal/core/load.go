@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -204,9 +205,9 @@ func loadIniFile(src fileSource, sentinelErr error, checkMode bool) (ini.File, e
 		}
 	}
 
-	parsed, err := ini.Parse(source, f)
+	parsed, err := ini.Parse(source, safeConfigReader{f})
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s", sentinelErr, strings.ReplaceAll(err.Error(), src.path, source))
+		return nil, fmt.Errorf("%w: %s", sentinelErr, err.Error())
 	}
 	return parsed, nil
 }
@@ -421,4 +422,14 @@ func credentialsFromSection(section map[string]string) (iamUser *IAMUserAuth, mi
 		auth.TOTP = &SecretTOTP{Secret: Secret(totpSecret)}
 	}
 	return auth, nil, true
+}
+
+type safeConfigReader struct{ io.Reader }
+
+func (r safeConfigReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return n, errors.New("cannot read file")
+	}
+	return n, err
 }

@@ -749,3 +749,13 @@ func TestLoadINIErrorsHidePath(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadConfigRelativePathDoesNotAlterINIReason(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	writeFile(t, "line", "[default]\ninvalid\n", 0o600)
+	_, err := loadConfigFile(fileSource{path: "line", explicit: true})
+	if !errors.Is(err, ErrInvalidConfig) || !strings.Contains(err.Error(), "config file:2: line has no '='") {
+		t.Fatalf("error=%v", err)
+	}
+}
