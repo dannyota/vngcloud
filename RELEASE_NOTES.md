@@ -1,5 +1,18 @@
 # Release Notes
 
+## v1.8.4 - Errors no longer echo rejected input
+
+- SDK and CLI validation and usage errors name the field or flag and the
+  expected form, never the rejected value, so a secret pasted into the
+  wrong field does not reach stderr, logs, or CI. This covers about 84 SDK
+  validators (including standard-library parse causes), flag and
+  `--cli-input-json` errors, `--query` (now "not a valid JMESPath
+  expression"), config and credentials file errors, and profile names.
+  Error codes and exit codes are unchanged; an unknown flag still names the
+  flag, without any value.
+- The hidden shell-completion commands are refused with exit 2; the CLI
+  never offered shell completion.
+
 ## v1.8.3 - Safer input handling and not-found matching
 
 - `--cli-input-json` and `--document-file` refuse a duplicate or
