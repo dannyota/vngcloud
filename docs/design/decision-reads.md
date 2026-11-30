@@ -46,11 +46,11 @@ the send and receive boundaries and keeps route-specific evidence in services.
   headers where applicable. Compare the final request identity with this
   descriptor at dispatch and with the request associated with the response.
   A `Location` header or a value from a reply cannot select a host.
-- Force `NoRedirect` for every decision read and every request carrying
-  derived values. Refuse all 3xx and bypass caller redirect hooks. Keep the
-  existing bounded SDK read and quote retries and auth refresh. Keep each
-  write's existing send/reconciliation contract, including `Once` where it
-  already applies. A caller-supplied `RoundTripper` is a trusted SDK boundary.
+- Force `NoRedirect` for decision reads, writes they authorize, and all
+  requests carrying derived values. Refuse all 3xx and bypass caller redirect
+  hooks. Keep existing bounded retries, refresh and `Once` rules subject to
+  target and identity continuity. A caller-supplied `RoundTripper` is a
+  trusted SDK boundary.
   [Go HTTP client contract](https://pkg.go.dev/net/http#Client)
 - Before decode, read to EOF under the existing uncompressed cap and check
   close errors. The default cap is 8 MiB, with smaller service caps retained.
@@ -74,10 +74,62 @@ the send and receive boundaries and keeps route-specific evidence in services.
   success only on a route that defines it. An incomplete or contradictory
   result cannot authorize a write or settle an outcome.
 
+## Guarded write target and identity
+
+At successful preflight, freeze the logical resource and the expected write
+request. The service maps the guarded resource to the mutation's wire route
+using its typed builder. The binding includes product, action, exact resource,
+project, region, and effective account or principal. Include parent IDs and
+scope selectors carried in headers, query or body. Caller-supplied and
+configured selectors participate even when the read supplies no request data.
+Guard reads and mutations may use different methods and paths. The service
+must prove that both address the same logical target. For example,
+`DeleteVolume` binds the volume, project and region from its checked detail
+to the DELETE descriptor. On each attempt compare the actual request and
+scope selectors with the frozen descriptor. A retry cannot rebuild or
+retarget that decision. [Volume dispatch](../../volume/delete_volume.go#L51)
+
+For each authenticated baseline, preflight recheck and settlement request,
+bind its evidence to the actual credential on the verified exchange. The
+scope records the issuing authority, effective account, authenticated
+principal and applicable project. Use service-evidenced scope or an
+independent authoritative identity read, such as IAM `auth/userinfo` for a
+supported bearer. Use stable typed IDs and verified project membership when
+needed. A displayed username, endpoint, caller-configured project, token
+cache key, provider object or unverified token claim supplies no proof.
+For a service that authenticates an explicit target with an opaque API key,
+a matched authenticated guard can bind that exact key and resource scope.
+Changing the key still requires independent proof of the same identity.
+
+The same credential can reuse a binding already proven in this operation.
+Admit a new credential before an identity probe or resource attempt can send
+it. Use an existing auth contract that proves its principal and scope, or
+verify the selected credential on an evidenced identity route authorized to
+receive it. The probe establishes the binding and uses those exact bytes
+without provider refresh or redirect. Apply the same bounded screening and
+exact decoder, and count the probe against applicable read limits. Store the
+binding privately within the scope. Pin the verified credential for the
+consuming attempt. A concurrent refresh cannot replace it after verification.
+If the provider or service lacks a supported proof, stop at credential change.
+A different account, principal or project aborts the operation even when the
+wire URL is identical. Never rebase a guarded write onto the new identity.
+The same binding applies to decision caches, absence, and reconciliation.
+[IAM caller identity](../../iam/caller.go#L40)
+
+The ID-less Synthetic quota DELETE requires verified account and principal
+continuity from its first quota read through the recheck, send and wait.
+If a custom provider switches from account A to B, a matching route or quota
+body cannot authorize any DELETE or settle A's attempt. A local mismatch
+before a send returns `InvalidResponse`. When the write may already have
+reached the service, retain settlement uncertainty and stop further sends.
+[Quota DELETE dispatch](../../monitor/quotas_lifecycle.go#L562)
+
 ## Absence evidence
 
-An internal proof value binds a 404 to the request descriptor and its declared
-absence rule. Only transport can create that proof after the following checks.
+An internal proof value binds an authoritative absence response to the request
+descriptor and its declared rule. The usual wire status is HTTP 404. A typed
+application envelope can supply an equivalent signal where the route specifies
+it. Only transport can create proof after the following checks.
 
 1. A direct response came from one attempt on the exact method, route and
    scope. No redirect, intermediary response known to be unrelated to the
@@ -91,32 +143,35 @@ absence rule. Only transport can create that proof after the following checks.
    It specifies accepted bounded body shapes or literals, including zero
    bytes where evidence permits them. A JSON rule uses the strict decoder. An
    S3 rule uses the bounded XML reader for a nonempty body. A generic gateway
-   error or 404 from a list, usage, or another route supplies no proof. Where
-   current evidence cannot establish a rule, refuse 404 as evidence and keep
-   any independent, documented settlement path. Route binding and TLS prove
-   the contacted endpoint. Service evidence still defines what its reply means.
+   error or a 404 from a list, usage, or another route cannot prove the target
+   is absent. A service may declare corroboration on an exact nested list
+   route under a stronger, independently proven rule, as in GLB. Where
+   current evidence cannot establish a rule, refuse the signal and keep any
+   independent, documented settlement path. Route binding and TLS prove the
+   contacted endpoint. Service evidence still defines what its reply means.
 
 Core exposes `NotFound` with `ErrNotFound` for proven absence presented as a
 missing result. Internal guard and wait code consumes the proof bound to its
 own target. A status, public `IsNotFound`, or `ErrNotFound` from another path
 cannot substitute for the proof. Keep `IsNotFound` compatible for ordinary
-reads. For an unproven 404 on a decision path, keep the observed status private
-and out of the public `APIError.StatusCode`, secondary status return used for
-decisions, and wrapped error chain. This prevents status fallback in transport,
-core, service adapters and CLI. A service error adapter preserves the safe
-classification and sentinel. A decision route cannot accept 404 as ordinary
-success to bypass the proof. A service may independently prove absence by
-complete, matched inventory or an explicit terminal state where permitted.
+reads. For unproven HTTP or envelope absence on a decision path, keep the
+observed signal private. Public errors and secondary return values must not
+expose an absence status, provider code, or sentinel that fallback logic can
+promote to `NotFound`. A service adapter preserves the safe classification
+and sentinel. A decision route cannot accept an absence candidate as ordinary
+success. A service may independently prove absence by complete, matched
+inventory or an explicit terminal state where permitted.
 
 Before a write, unproven absence refuses and sends no mutation. Proven absence
 of a required target returns `NotFound`. A confirmed-empty prerequisite can
 allow a create only under that operation's existing contract. During settlement
 of an accepted or possibly sent write, a proven 404 can settle, mean pending,
-or corroborate other evidence according to the operation. Unproven 404 ends
-that confirmation with `NotSettled`, preserves safe partial state and any open
-record, and authorizes no follow-on write or resend. Existing definite HTTP
-refusals retain their classification unless their 404 is evaluated as evidence
-under this contract. `NoWait` keeps its documented acceptance semantics.
+or corroborate other evidence according to the operation. An unproven absence
+ends confirmation with the operation's unsettled outcome. It retains safe
+partial state and the open record subject to the exhaustion rule below. It
+cannot authorize another write or resend. Existing definite HTTP refusals
+retain their classification except when evaluated as absence evidence under
+this contract. `NoWait` keeps its documented acceptance semantics.
 
 ## Credential observer and derived values
 
@@ -185,30 +240,53 @@ with `InvalidResponse`, a fixed safe message and `Retryable: false`. Admit the
 candidate before recording it as sent, logging the attempt or calling the
 resource transport. `NotSent` is true only when no attempt of that request could
 have reached the server, so it remains false after an earlier 401. An operation
-that already has an accepted or possibly sent mutation returns `NotSettled`
-with the safe sentinel in its cause. Replace post-send count checks and error
-message comparisons with this shared identity. Reuse existing redaction
-primitives and the [security contract](../../instructions/security.md).
+that already has an accepted or possibly sent mutation reports its unsettled
+outcome and keeps the safe sentinel in its cause. Use the sentinel for overflow
+handling at every adapter. Reuse existing redaction primitives and the
+[security contract](../../instructions/security.md).
+
+Exhaustion invalidates earlier screening snapshots. While holding the scope's
+state lock, stop further admissions and invalidate retained response-derived
+values and proof. At final projection, clear all response-derived fields
+from partial output and error details, including earlier rows, IDs, numeric
+values, and metadata. Clear the same data from open records, including
+order IDs, quota snapshots, frozen terms, and reconciliation closures that
+capture them. A stale snapshot cannot sanitize a value against a credential
+that admission rejected. Preserve only fixed safe metadata, such as the
+operation, send stage and unsettled marker. Before dispatch, a new refused
+attempt creates no open record. After possible dispatch, keep the write block
+using a local operation or scope key independent of discarded fields. Widen
+the block to the client/service scope if its narrower key relied on discarded
+values. Clearing data never releases the block. Keep it for the record's
+lifetime unless a supported recovery path proves the exact prior outcome.
+If the remaining evidence cannot establish that outcome, report unsettled
+with the service's manual reconciliation guidance. Concurrent completion
+must check exhaustion before it commits a result, stores a cache value, or
+exposes a projection.
+[Monitor result handling](../../monitor/quotas_write.go#L267)
 
 ## Public outcomes
 
-| Decision outcome | SDK classification and CLI error code | CLI exit |
-|-|-|-|
-| Redirect, invalid decision decode, unproven 404, unsafe derived source, or observer refusal before any mutation can have reached the service | `InvalidResponse`; observer limit also matches the internal sentinel | 1 |
-| Accepted or possibly sent mutation with invalid confirmation or unavailable evidence, including observer refusal during reconciliation | `NotSettled`; matches `ErrNotSettled`; takes precedence over causes | 1 |
-| Proven absence reported as a missing required target | `NotFound`; matches `ErrNotFound` | 4 |
-| Invalid caller input or an existing guard refusal expressed as `ErrInvalidInput`, such as refusing create because the target is present | `InvalidUsage`; matches `ErrInvalidInput` | 2 |
+| Decision outcome | SDK sentinel | Decision cause or API error code | CLI envelope code | Exit |
+|-|-|-|-|-|
+| Invalid redirect, decode, absence, target, principal, or source before a mutation may have been sent | Observer exhaustion also matches internal `ErrCredentialLimit` | `InvalidResponse` | `InvalidResponse` | 1 |
+| Invalid or unavailable settlement evidence under the shared write outcome | `ErrNotSettled` | `InvalidResponse` for a rejected decision, including observer exhaustion | `NotSettled` | 1 |
+| CDN or Monitor toggle could have been sent but its state change is still unconfirmed | `cdn.ErrStatusUnconfirmed` or `monitor.ErrStatusUnconfirmed` | `InvalidResponse` when a decision response or check fails | `StatusUnconfirmed` | 1 |
+| S3 DELETE received an unproven 404 after dispatch | `storage.ErrObjectDeleteUnconfirmed` | `InvalidResponse` | `ObjectDeleteUnconfirmed` | 1 |
+| Pricing discovery or estimate cannot complete under its existing partial-result policy | `pricing.ErrDiscoveryIncomplete` | `InvalidResponse` for the rejected decision | `DiscoveryIncomplete` | 1 |
+| Monitor quota status snapshot cannot complete under its existing partial-result policy | `monitor.ErrQuotaStatusIncomplete` | `InvalidResponse` for the rejected decision | `QuotaStatusIncomplete` | 1 |
+| Proven absence reported as a missing required target | `ErrNotFound` | `NotFound` | `NotFound` | 4 |
+| Existing input or guard refusal, such as refusing to create an already present target | `ErrInvalidInput` | Existing SDK input error | `InvalidUsage` | 2 |
 
-Keep the existing CLI flags, successful stdout, partial-output fields and
-stderr envelope. Preserve operation names and safe messages where they still
-apply. The table changes only affected failure classifications and their exit
-codes. An unproven 404 moves from exit 4 to 1 when it was reported as missing,
-or from exit 0 to 1 when it was accepted as settlement. A proof of
-absence can still complete a documented wait with exit 0. Authentication,
-permission and cancellation keep their existing behavior outside these proof
-and settlement rules. Preserve existing narrower SDK sentinels such as
-`ErrStatusUnconfirmed` and `ErrObjectDeleteUnconfirmed` where applicable.
-Ensure the outward classification and `ErrorCode` agree with the table.
+Keep CLI flags, successful stdout, partial-output field definitions, and the
+stderr envelope. Apply the exhaustion rule before rendering partial output.
+The CLI selects the operation-level code in the table before an inner
+`APIError`. SDK callers can inspect sentinel identity with `errors.Is` and
+inspect the safe decision cause separately. Ordinary auth, permission,
+cancellation, timeout and other safe causes retain their existing identity.
+An unproven 404 moves from exit 4 or false settlement with exit 0 to exit 1.
+A valid proof still completes a documented wait with exit 0.
+[CLI classifier](../../internal/cli/errors.go#L203)
 
 ## Site changes and design precedence
 
@@ -217,46 +295,21 @@ Ensure the outward classification and `ErrorCode` agree with the table.
 | Compute and Volume | Server and volume delete waits require exact detail proof or an existing explicit terminal state. Server cleanup requires proof for each attached volume before declaring it gone. Create or attach visibility waits accept only a proven 404 as pending where already permitted. |
 | vNetwork | VPC and route-table delete waits require detail proof. An ACL that vanishes during the subnet dependency guard needs exact proof before the guard skips it. Migrate VPC, subnet, ACL, virtual-IP and route visibility waits where 404 currently keeps polling. For route-table PUT, validate both snapshots and bind the echoed route fields and discovered IDs to the full PUT, including unchanged entries. |
 | vDNS, vLB, vCR and vDB | Zone and record waits, load balancer/listener/pool/policy waits, repository deletion and database deletion use exact evidence. Pending creation or convergence branches in these services also require proof. The vLB certificate's secondary lookup keeps its existing evidence rule and cannot promote unproven 404. |
-| GLB | Align [parent create/delete](glb-create.md) and [child writes](glb-pool.md) with exact decision reads and pre-dispatch rechecks. Supersede the current status-only parent delete wait and child 404 corroboration. The observed child `500 internal_error` remains a separately screened, route-specific corroborating signal. Both child cases require matched parent, complete inventory and expected survivors. |
+| GLB | Apply exact decision reads to [parent create/delete](glb-create.md) and [child writes](glb-pool.md). For an accepted child DELETE, the exact child detail's proven 404 or screened `500 internal_error` corroborates a complete list under the still-present, matched parent that omits the child and preserves intended survivors. On pool delete only, once the complete pool list omits the pool, a separate proven 404 or screened `500 internal_error` at that exact pool's group-list route can corroborate that its expected group is gone. A valid complete group list omitting the group also qualifies. A group-list error has no weight while the pool is listed. Each error signal requires its own route and body rule. Parent loss, incomplete inventory or missing survivors leaves deletion unsettled. |
 | Private endpoint and NAT | Align [endpoint create/delete](endpoint-create.md), [endpoint lifecycle](network-endpoints.md), and [NAT writes](network-writes.md) with shared decisions and sources for project, region, VPC, catalog, quote and confirmation. Supersede private transport proof and credential logic. Keep complete scoped list absence and any additional lifecycle evidence required by each design. List 404 supplies no proof. |
+| VKS | `DeleteCluster` uses exact preflight, a bound single DELETE, and exact detail confirmation. Only proven absence can set `Deleted=true`. An unproven 404 during read-back yields `NotSettled` with `Deleted=false`. |
+| CDN toggle | Enable and disable use strict direct decision reads for the baseline, state confirmation, and the 401 diagnostic. Bind the checked CDN and API-key identity through the one PUT. The diagnostic can replace a 401 with `NotFound` only on proven absence. Preserve the existing status-unconfirmed and settlement distinctions. |
+| Tagging | Use exact direct snapshots for tag and untag. Bind the checked resource and project to the full PUT and register each retained user tag key and value copied from the read. Preserve system-tag protection and exact read-back comparison. |
+| vStorage bucket delete | Use the [bucket wire rule](storage-api.md#bucket-writes) for the exact project, region and bucket. The HTTP 200 envelope proves absence only with exact `success: false`, numeric `code: 404` and a screened, consistent error shape. Success data cannot contradict the absence. Use route-specific proof for the detail and any DELETE response interpreted as absence. A plain HTTP 404 or an alias for `code` cannot stand in for that envelope. Retain evidenced code `-1` and empty 200 as bounded pending signals during the wait alone. |
 | Monitor toggles, checks, alarms and log projects | Use exact, direct baseline and confirmation reads for toggles and log-project create, trash and purge. Require proof for each purge or trash absence branch, including initial absence lookup. Bind `HistoryAlarmID`, alarm and location IDs when reused, and the check frequency sent as history `interval`. Read alarm definitions and histories under the same scope. An explicit empty alarm reference remains a semantic `NotFound`. Align with [ADR 0003](../adr/0003-toggle-writes.md). |
-| Monitor quotas and Synthetic | Supersede the bare quota-read 404 rule in [Monitor quotas](monitor-quotas.md). Use kind-specific absence policy and proof for create guards, reads and deletion confirmation. A proven pending 404 on renewal never triggers create. Keep the [Synthetic lifecycle](monitor-synthetic-lifecycle.md) rule for `v1/synthetic/quota` requiring the exact one-field `message` of `Not found synthetic quota`. Detail and usage 404 cannot prove quota absence. Bind live quota ID, package and capacity to the quote and consumer. Move quota and check-alarm accumulation before dispatch. |
+| Monitor quotas and Synthetic | Supersede the bare quota-read 404 rule in [Monitor quotas](monitor-quotas.md). Use kind-specific absence policy and proof for create guards, reads and deletion confirmation. A proven pending 404 on renewal never triggers create. Keep the [Synthetic lifecycle](monitor-synthetic-lifecycle.md) rule for `v1/synthetic/quota` requiring the exact one-field `message` of `Not found synthetic quota`. Detail and usage 404 cannot prove quota absence. Bind live quota ID, package and capacity to the quote and consumer, and require verified account and principal for the ID-less DELETE. Observer exhaustion clears response-derived output and ledger terms while preserving the write block. |
 | IAM and vStorage management | IAM identity, action catalog, membership, attachment, user and policy reads use strict private decision shapes before a guard writes. Bind discovered attachment and scope values on follow-up requests. vStorage project region and catalog reads use the same mode and bind region IDs on later paths, query or headers. |
 | Project and pricing discovery | Preserve configured versus discovered project provenance across the core cache. Bind discovered project, user, region, zone, and option IDs and derived quote terms whenever reused. Pricing shares the observer instead of its separate sent-token accumulator and preserves its existing request budget and partial-result policy. |
 | Server-group inventory and billing | Bind each offset computed from prior server-group pages, after current bounds and overflow checks. Bind the account ID from the billing account read to `portal-user-id` and bind response-derived settings reused by auto-renew. Apply the same rule to request bodies reconstructed from replies. |
 | Secret-file compensating deletes | CLI cleanup for SSH keys, IAM service accounts and managed S3 keys requires proof before accepting a 404 as successful cleanup. Keep an independently verified service-specific already-deleted signal such as managed S3 key code `114`. An unproven 404 reports unconfirmed cleanup without another DELETE. |
-| S3 DELETE | Align with [object operations](storage-object-operations.md#deleteobject) and [S3 wire evidence](storage-object-operations-api.md#single-object-delete). Keep the separate signed client and its single dispatch. Reuse the proof and observer through the S3 adapter with its 64 KiB error cap. A complete direct empty 404 is `NotFound` without XML. A nonempty 404 needs screened XML with exactly one direct `Error/Code` of `NoSuchKey` or `NoSuchBucket`. An unproven 404 after dispatch is `NotSettled`, also matching `ErrObjectDeleteUnconfirmed`. Keep 204 acceptance and send no HEAD or verification requests. |
+| S3 DELETE | Align with [object operations](storage-object-operations.md#deleteobject) and [S3 wire evidence](storage-object-operations-api.md#single-object-delete). Keep the separate signed client and its single dispatch. Reuse the proof and observer through the S3 adapter with its 64 KiB error cap. A complete direct empty 404 is `NotFound` without XML. A nonempty 404 needs screened XML with exactly one direct `Error/Code` of `NoSuchKey` or `NoSuchBucket`. An unproven 404 after dispatch returns `ErrObjectDeleteUnconfirmed` with cause `InvalidResponse`. Keep 204 acceptance and send no HEAD or verification requests. |
 
-## Migration and gates
-
-Independent design review precedes code. Each numbered
-slice can land after its named gate, focused offline tests, `make check`,
-independent review and required exact-commit CI. Use sanitized wire fixtures and
-synthetic credentials. Update affected wiki and release behavior in the slice
-that changes it. For a 404 policy, quote or route that lacks evidence, use the
-existing gated deployment process. Keep the unsupported case fail-closed until
-its route policy is evidenced. No new live runs or write permissions follow
-from this design. [Verification rules](../../instructions/testing.md)
-
-| Slice | Changes | Focused test and gate |
-|-|-|-|
-| 1 | Shared observer and pre-attempt admission | Race 256/257 distinct values and exact byte limits, duplicate and empty values, nested scope, and exhausted 401 resend. Gate on no extra dispatch, sentinel survival in core, and accurate `NotSent`. |
-| 2 | Decision mode and exact decoder | Same- and foreign-origin 3xx, custom redirect hook, nested and lone case aliases, duplicate or trailing JSON, and normal-mode compatibility. Gate on sanitized successful fixtures plus unchanged ordinary decoding. |
-| 3 | 404 proof and derived source binding | Wrong route/scope, exact cap and cap+1, short read or close error, plain/escaped reflection, and distinct before/after outcomes. Exercise bound path, query, header, and JSON fields against refreshed credentials. Gate on public status and sentinel checks and zero dependent sends. |
-| 4 | Compute server and Volume paths | Cover unproven 404 for delete and cleanup, explicit terminal status, and proven pending create where supported. Gate on exact route policies and `Deleted` false for uncertain outcomes. |
-| 5 | vNetwork VPC/waits and route-table PUT | Reject unproven 404 while deleting, polling or checking a subnet's ACL dependencies; rotate a credential before a PUT containing a retained route. Gate on no accidental settlement, dependency skip or PUT. |
-| 6 | vDNS and vLB absence paths | Test 404 corroboration for deletes, pending reads and the certificate lookup with safe and unsafe bodies. Gate on route evidence for each distinct waiter or fallback. |
-| 7 | vCR and vDB absence paths | Run create and delete fixtures with complete direct 404, reflected 404 and an over-cap 404. Gate on pending, settlement and refusal remaining distinct. |
-| 8 | GLB parent and child | Prove exact parent/child binding and test unsafe 404 with clean collection, valid `500 internal_error` corroboration, and missing survivors. Gate on unchanged corroboration and independent adversarial review. |
-| 9 | NAT and endpoint | Test list 404 refusal, complete scoped omission, and reflected scope values after refresh. Gate on the existing per-region write and endpoint ownership/billing evidence. |
-| 10 | Monitor toggle and log project | Refuse redirected or case-aliased baseline or confirmation, and fail closed on immediate and settlement purge 404. Gate on toggle no-replay and no unsafely authorized purge. |
-| 11 | Monitor check-alarm and response-time fan-out | Refresh before definition/history dispatch and test source IDs and numeric interval. Hit the observation cap before the next handler. Gate on zero dependent sends when unsafe and the existing fan-out limits. |
-| 12 | Notification quota and Synthetic lifecycle | Test kind-specific and exact Synthetic absence, refused proxy/detail 404, refreshed quote quantity, and exhausted observer before preparation and after possible acceptance. Gate on ledger retention, no fallback create or resend, and unchanged paid-write controls. |
-| 13 | IAM guards and vStorage project management | Refuse same-origin redirection and lone case aliases in private guards and region discovery. Rotate before reusing region headers. Gate on normal inventory fixtures and no guarded mutation on failure. |
-| 14 | Core project and pricing discovery | Test cached discovered IDs, option reuse, refreshed quote, request budget and partial results. Gate on source propagation through shared builders, including nested discovery. |
-| 15 | Server-group inventory and billing account header | Rotate before noninitial offset and auto-renew dispatch. Gate on pagination invariants, full source binding and successful unchanged request fixtures. |
-| 16 | Secret-file compensating deletes | Test proven and unsafe 404 on bounds-limited cleanup, including cleanup after caller cancellation. Gate on no false cleanup report and no extra DELETE. |
-| 17 | S3 DELETE and residual observer cutover | Test empty, valid XML, malformed, reflected and over-cap 404; keep bodyless 204. Migrate remaining private observer limits, including floating IP, and audit decision paths for status-only branches. Gate on status/exit goldens, one dispatch, and one observer per migrated operation. |
+## Evidence limits
 
 Owner decision: fail closed. The exit-code shifts above are accepted with
 this design because each one replaces a false success or false absence. Service
