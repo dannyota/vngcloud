@@ -17,8 +17,7 @@ rules; its eight decisions are approved, implementation is pending.
 
 ## Dependencies
 
-Only `cmd/vngcloud` and `internal/cli` import these. The SDK packages stay
-standard-library only.
+Only `cmd/vngcloud` and `internal/cli` import these; the SDK stays stdlib-only.
 
 | Module | Version | Reason |
 |-|-|-|
@@ -26,10 +25,9 @@ standard-library only.
 | `github.com/jmespath/go-jmespath` | v0.4.0 | `--query` with the standard JMESPath the AWS CLI uses; no further dependencies |
 | `golang.org/x/term` | latest | `configure` reads secrets from a terminal without echo |
 
-Cobra brings `github.com/spf13/pflag`, and
-`github.com/inconshreveable/mousetrap` on Windows. `golang.org/x/term` brings
-`golang.org/x/sys`. Any other dependency needs the owner's approval and a
-reason.
+Cobra brings `github.com/spf13/pflag`, and `github.com/inconshreveable/mousetrap`
+on Windows. `golang.org/x/term` brings `golang.org/x/sys`. Any other
+dependency needs the owner's approval and a reason.
 
 ## Commands
 
@@ -181,7 +179,9 @@ whose keys are the Go field names.
 The CLI builds the Input from `--cli-input-json` first, then applies every
 flag the user set (cobra reports it `Changed`). It checks
 `vngcloud:"required"` fields after that merge, so a required value may come
-from either place. Cobra itself marks no flag required.
+from either place. Cobra itself marks no flag required. A duplicate or
+case-variant key at any depth in `--cli-input-json` or `--document-file` is
+`InvalidUsage` (exit 2): Go would merge it into a value the user did not write.
 
 ## Global flags
 
@@ -200,7 +200,7 @@ from either place. Cobra itself marks no flag required.
   names. Go field names are the SDK's public contract and stay stable when the
   API renames a field. The CLI writes JSON with its own encoder, which uses Go
   field names and ignores JSON tags, because resource models keep their API
-  tags.
+  tags. Raw JSON strings are output as valid UTF-8 (U+FFFD); numbers stay exact.
 - Map-backed models (Portal, Container Registry) pass their keys through
   unchanged.
 - A list command prints an object with its rows under `Items`, and page
