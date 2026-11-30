@@ -226,7 +226,7 @@ const networkCreateSubnetNote = "--zone-id must name a zone enabled for the acco
 // networkDeleteVPCNote documents delete-vpc's own subnet-list guard and the
 // server's own hold after a subnet's delete, since the flag table shows only
 // --vpc-id with no hint of either.
-const networkDeleteVPCNote = "Refuses, before any request, a VPC that still has a server, a volume, or " +
+const networkDeleteVPCNote = "Reads the VPC and lists its subnets. Refuses before deletion when a VPC still has a server, a volume, or " +
 	"a subnet; delete the subnets first. Even once every subnet is gone, the server keeps refusing " +
 	"the VPC's own delete with error code ResourceInUse for several minutes afterward; this command " +
 	"reads first every time, so a rerun once that window passes is safe."
@@ -252,7 +252,7 @@ const networkCreateRouteTableNote = "Confirmed live: the new table reaches ACTIV
 // shows only --route-table-id and --no-wait, with no hint that this command
 // reads the table's VPC and every one of its subnets before its own DELETE.
 const networkDeleteRouteTableNote = "Reads the table, its VPC, and every subnet of that VPC first. Refuses, " +
-	"before any request, with error code ResourceInUse when a subnet names this table, and with " +
+	"before deletion, with error code ResourceInUse when a subnet names this table, and with " +
 	"DefaultResource when this is the VPC's main route table and some subnet names no table at all, so it " +
 	"relies on this one; a main table no subnet relies on, including one with no subnets at all, deletes " +
 	"normally. Confirmed live: the DELETE settles on a 404 read about 5 seconds later. A repeat delete of an " +

@@ -27,7 +27,7 @@ const networkCreateNetworkACLNote = "Confirmed live: the new ACL is already ACTI
 // networkDeleteNetworkACLNote documents delete-network-acl's pre-delete
 // guards and its confirmed-live 500-not-404 delete status: the flag table
 // shows only --network-acl-id, with no hint of either.
-const networkDeleteNetworkACLNote = "Refuses, before any request, with error code DefaultResource for a " +
+const networkDeleteNetworkACLNote = "Reads the ACL and its subnet associations. Refuses before deletion with error code DefaultResource for a " +
 	"project's default ACL, and ResourceInUse when any subnet is still associated; disassociate every subnet " +
 	"first. Confirmed live: a deleted ACL's own GET returns 500, not 404, so this command, and a repeat " +
 	"delete, confirm through the ACL list instead of trusting that status alone; a plain 404 for an id that " +
@@ -129,7 +129,7 @@ var networkDisassociateNetworkACLSubnetNote = networkChangeACLSubnetNote("disass
 // which the flag table cannot show at all: keyed to "network delete-subnet"
 // in gendocs_notes.go's docOpNotes map, but kept here since it is a network
 // ACL note like the others in this file.
-const networkDeleteSubnetNote = "Refuses, before any request, with error code ResourceInUse when a network " +
+const networkDeleteSubnetNote = "Reads the subnet, its usage, and its VPC network ACLs. Refuses before deletion with error code ResourceInUse when a network " +
 	"ACL in the subnet's own VPC still lists it; disassociate the subnet from that ACL first. Also refuses " +
 	"with error code InvalidInput if the subnet read names a VPC other than --vpc-id. After disassociating " +
 	"the subnet from a network ACL, wait about 30 seconds before deleting it, since this command cannot see " +

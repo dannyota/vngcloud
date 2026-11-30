@@ -464,19 +464,19 @@ func renderCLIPage(services []docService) string {
 		"them again before writing once more rather than repeating the command blind; see " +
 		"[Tagging](CLI-Tagging.md#tag-resource)), " +
 		"`VolumeInUse` (a volume delete-volume was refused " +
-		"because a pre-delete read showed the volume attached to a server, before any request), " +
-		"`BootVolume` (a volume detach-volume targeted a server's own boot volume, before any " +
+		"because a pre-delete read showed the volume attached to a server, before deletion), " +
+		"`BootVolume` (a volume detach-volume targeted a server's own boot volume, before the detach " +
 		"request), `ServerRunning` (a volume detach-volume targeted a server that was not STOPPED " +
-		"without --allow-running, before any request; see [Volume](CLI-Volume.md#detach-volume)), " +
+		"without --allow-running, before detaching; see [Volume](CLI-Volume.md#detach-volume)), " +
 		"`OTPRejected` (create-channel's or " +
 		"update-channel's own OTP validate step got a wrong or expired code, so no create or update was " +
 		"sent), `PriceAboveMax` (create-log-project's, a compute create-server's or resize-server's, or a " +
 		"volume create-volume's or resize-volume's own quote priced its order above --max-price, so " +
 		"nothing was sent or ordered), `Unpriced` (the same paid writes, when the quote is 0: refused whatever " +
 		"--max-price says, so nothing was sent or ordered), `SelfChange` (an iam write refused because its target is the caller itself, " +
-		"before any request), `PrivilegedChange` (an iam write refused because its target holds, or " +
-		"would gain, an IAM write right, before any request), `ManagedPolicy` (an iam update-policy or " +
-		"delete-policy targeted a GreenNode-managed policy, before any request), `SystemTag` (a tagging " +
+		"before the mutation), `PrivilegedChange` (an iam write refused because its target holds, or " +
+		"would gain, an IAM write right, before the mutation), `ManagedPolicy` (an iam update-policy or " +
+		"delete-policy targeted a GreenNode-managed policy, before the mutation), `SystemTag` (a tagging " +
 		"tag-resource or untag-resource refused because --key names a system tag, either its vng. prefix " +
 		"or an existing system tag the pre-write read found, so nothing was sent; see " +
 		"[Tagging](CLI-Tagging.md#tag-resource)), `SystemSecurityGroup` " +
@@ -493,7 +493,7 @@ func renderCLIPage(services []docService) string {
 		"named it in use, including a VPC delete the server keeps refusing with \"contains the subnet\" " +
 		"for several minutes after that subnet's own delete, or an iam delete-policy targeted a policy " +
 		"still attached to a group, an IAM user, or a service account, or an iam delete-group targeted a " +
-		"group with a member or an attached policy, before any request; see [Network](Network.md#errors), " +
+		"group with a member or an attached policy, before deletion; see [Network](Network.md#errors), " +
 		"[IAM](CLI-IAM.md#delete-policy)), " +
 		"`DefaultResource` (a network delete-route-table targeted a VPC's main route table while a subnet " +
 		"names no route table of its own and so relies on it, though the server itself deletes a main " +

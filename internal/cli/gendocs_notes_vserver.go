@@ -16,8 +16,7 @@ const vserverDriftNote = "If this resource is managed by OpenTofu or Terraform, 
 // no hint that leaving it unset orders nothing at all.
 const volumeCreateVolumeNote = "Orders nothing above --max-price, default 0: a bare create-volume refuses " +
 	"with error code PriceAboveMax until --max-price is raised to at least the quoted price. A quote of 0 " +
-	"is refused as Unpriced whatever --max-price says. Refuses, before " +
-	"any request, a volume already named --name exactly. The order itself is never retried after a failure " +
+	"is refused as Unpriced whatever --max-price says. Lists volumes first. Refuses before the quote and order when a volume is already named --name exactly. The order itself is never retried after a failure " +
 	"that may have already reached the server; list volumes by name before ordering again rather than " +
 	"repeating this command. Without --no-wait, waits up to 5 minutes for the new volume to reach AVAILABLE, " +
 	"then prints it; a timeout, or ERROR during that wait, is NotSettled or WriteFailed, and this create must " +
@@ -27,7 +26,7 @@ const volumeCreateVolumeNote = "Orders nothing above --max-price, default 0: a b
 // volumeDeleteVolumeNote documents delete-volume's pre-delete guard, its
 // wait bound, and that it destroys data: the flag table shows only
 // --volume-id, with no hint of either.
-const volumeDeleteVolumeNote = "Destroys the volume's data; there is no undo. Refuses, before any request, " +
+const volumeDeleteVolumeNote = "Destroys the volume's data; there is no undo. Refuses before deletion " +
 	"with error code VolumeInUse when a pre-delete read shows the volume attached to a server; detach it " +
 	"first. Without --no-wait, waits up to 5 minutes for the volume to reach 404 or DELETED; a timeout, or " +
 	"ERROR during that wait, is NotSettled or WriteFailed, but a rerun is always safe, since this command " +
@@ -128,9 +127,9 @@ const volumeAttachVolumeNote = "Already attached to --server-id: Changed is fals
 const volumeDetachVolumeNote = "Needs --yes: detaching a volume can lose unwritten data if it is still " +
 	"mounted. Not attached to --server-id: Changed is false and nothing is sent. Otherwise always reads " +
 	"--server-id next, --allow-running included, since the boot-volume guard below needs that read " +
-	"regardless. Refuses, before any request, with error code BootVolume when the volume is --server-id's " +
+	"regardless. Refuses before detaching with error code BootVolume when the volume is --server-id's " +
 	"own boot volume, or when that read cannot confirm --server-id's boot volume at all; a server cannot " +
-	"boot without one. Refuses, before any request, with error code ServerRunning when --server-id is not " +
+	"boot without one. Refuses before detaching with error code ServerRunning when --server-id is not " +
 	"STOPPED and --allow-running is not set, since the volume may be mounted there and detaching it under a " +
 	"mounted filesystem can lose unwritten data; stop the server first, or unmount it yourself and pass " +
 	"--allow-running to skip only this status check. Keeps the transport's normal PUT retries: a repeat is refused as " +
@@ -163,7 +162,7 @@ const computeQuoteResizeServerNote = "Never sends a resize. " + signedResizeQuot
 const volumeResizeVolumeNote = "Needs --yes: a resize can charge more, and this design only grows a volume. " +
 	"Sends nothing above --max-price, default 0: a bare resize-volume refuses with error code PriceAboveMax " +
 	"until --max-price is raised to at least the quoted price. A quote at or below zero is refused as Unpriced, " +
-	"with the amount in the message. MaxPrice is VND for the quoted adjustment. Refuses, before any request, with error code " +
+	"with the amount in the message. MaxPrice is VND for the quoted adjustment. Reads the volume and refuses before the quote and resize with error code " +
 	"InvalidUsage when --size is at or below the volume's current size, since shrinking would cut off the " +
 	"end of the data, and with error code UnexpectedStatus when the volume is neither AVAILABLE nor " +
 	"IN-USE. Resends the volume's own current volume type, so a type never changes by accident. The resize " +

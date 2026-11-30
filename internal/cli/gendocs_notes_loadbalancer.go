@@ -18,7 +18,7 @@ const loadbalancerImportCertificateNote = "Certificate, CertificateChain, Privat
 // loadbalancerDeleteCertificateNote documents delete-certificate's
 // pre-delete guard and why it needs --yes: the flag table shows only
 // --certificate-id.
-const loadbalancerDeleteCertificateNote = "Refuses, before any request, a certificate a listener still uses " +
+const loadbalancerDeleteCertificateNote = "Reads the certificate. Refuses before deletion when a certificate a listener still uses " +
 	"(error code ResourceInUse), read first with get-certificate. A deleted certificate needs its key again " +
 	"to re-import, and the key may no longer exist anywhere else, so this needs --yes."
 
@@ -124,7 +124,7 @@ const loadbalancerUpdatePoolNote = "At least one field must be set, checked befo
 // loadbalancerDeletePoolNote documents delete-pool's pre-delete guard: the
 // flag table shows only --pool-id, with no hint of the read this command
 // makes before its own DELETE.
-const loadbalancerDeletePoolNote = "Refuses, before any request, a pool a listener still names as its " +
+const loadbalancerDeletePoolNote = "Lists listeners. Refuses before deletion when a pool a listener still names as its " +
 	"default pool (error code ResourceInUse), found by listing the load balancer's listeners; a policy that " +
 	"redirects to the pool is left to the server's own refusal, which this command maps the same way."
 

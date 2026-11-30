@@ -5,17 +5,7 @@ const vatInclusivePriceNote = "Prices are VND totals that include VAT; the API g
 const signedResizeQuoteNote = "OptimumPrice is the signed quoted adjustment in VND for the remaining period. " +
 	"A negative value is an expected credit, not a confirmed refund. JSON, table, and text retain the minus sign."
 
-const estimateHelp = `Estimate specified monthly setup costs without buying resources.
-
-Supply a strict JSON setup with required Quantity on every row. Servers include
-their root and bundled data disk; Volumes count additional disks independently.
-Unverified IP kinds stay unknown. Known subtotal and nullable requested total
-exclude usage and unsupported products. Inspect Coverage and RequestedComplete;
-processing can succeed with unknown prices. Partial errors exit 1.
-
-Prices are VND, with VAT as returned, for independent units in this account.
-Quotes reserve no price or capacity and never represent a complete bill.
-See the pricing CLI reference for the full JSON schema and examples.`
+const estimateHelp = `Estimate specified monthly setup costs without buying resources.`
 
 func init() {
 	docOpNotes["pricing get-quote"] = "For vMonitor, use monitor quote-create-notification-quota, monitor quote-create-synthetic-quota, monitor quote-renew-synthetic-quota, or monitor quote-create-log-project instead. " + vatInclusivePriceNote + " " +
@@ -93,6 +83,6 @@ throttling, cancellation, and runtime limits stop further work; invalid setup
 input always refuses the whole call. Arithmetic overflow also uses exit 1.
 The request budget defaults to 500, accepts 1..2000, and counts logical reads
 and quotes rather than units or authentication. One invocation shares a
-ten-minute deadline and serial request pacing. Shared authentication or cache
-waits can outlast a caller deadline; cancellation is checked after acquisition.
+ten-minute deadline and serial request pacing. Shared authentication and cache lock waits observe cancellation; the SDK checks
+the context again after acquiring the lock.
 See [Billing and Pricing](Billing-and-Pricing.md) for the SDK estimate.`

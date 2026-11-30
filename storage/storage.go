@@ -179,9 +179,12 @@ func decodeList[T any](op string, status int, env *envelope) ([]T, error) {
 	return items, nil
 }
 
-// regionID returns the vStorage region UUID for name, or for the region
-// the config maps to when name is empty.
 func (c *Client) regionID(ctx context.Context, op, name string) (string, error) {
+	id, _, err := c.resolveRegion(ctx, op, name)
+	return id, err
+}
+
+func (c *Client) resolveRegion(ctx context.Context, op, name string) (string, string, error) {
 	if name == "" {
 		switch c.c.Region() {
 		case "hcm-3":
@@ -189,48 +192,50 @@ func (c *Client) regionID(ctx context.Context, op, name string) (string, error) 
 		case "han-1":
 			name = "HAN02"
 		default:
-			return "", core.InvalidInput(op, "Region", "an explicit vStorage region when the config region has no default")
+			return "", "", core.InvalidInput(op, "Region", "an explicit vStorage region when the config region has no default")
 		}
 	}
 	c.regionMu.Lock()
 	id, ok := c.regionIDs[strings.ToUpper(name)]
+	regionName := c.regionNames[id]
 	c.regionMu.Unlock()
 	if ok {
-		return id, nil
+		return id, regionName, nil
 	}
 	env, err := c.exchange(ctx, call{op: "storage.ListRegions", method: http.MethodGet, url: c.route([]string{"regions"}, nil), ok: []int{200}, validate: func(raw json.RawMessage) error {
 		return validateProjectPagination(op, raw)
 	}})
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if _, err := completeProjectList(op, env); err != nil {
-		return "", err
+		return "", "", err
 	}
 	items, err := decodeList[Region](op, http.StatusOK, env)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	regions := make([]pricecatalog.StorageRegion, 0, len(items))
 	names := make(map[string]string, len(items))
 	for _, r := range items {
 		if r.ID == "" || r.Name == "" {
-			return "", fmt.Errorf("%w: %s: invalid vStorage region catalog", core.ErrInvalidInput, op)
+			return "", "", fmt.Errorf("%w: %s: invalid vStorage region catalog", core.ErrInvalidInput, op)
 		}
 		regions = append(regions, pricecatalog.StorageRegion{ID: r.ID, Name: r.Name})
 		names[r.ID] = r.Name
 	}
 	ids, err := pricecatalog.StorageRegionIDs(op, regions)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	c.regionMu.Lock()
 	c.regionIDs = ids
 	c.regionNames = names
 	id, ok = c.regionIDs[strings.ToUpper(name)]
+	regionName = c.regionNames[id]
 	c.regionMu.Unlock()
 	if !ok {
-		return "", core.InvalidInput(op, "Region", "a known vStorage region")
+		return "", "", core.InvalidInput(op, "Region", "a known vStorage region")
 	}
-	return id, nil
+	return id, regionName, nil
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
@@ -424,5 +425,55 @@ func TestProjectAutoRenewUnknownGuardData(t *testing.T) {
 		if !errors.As(err, &api) || s.puts != 0 {
 			t.Fatal("unknown guard did not return APIError")
 		}
+	}
+}
+
+func TestAutoRenewRegionIdentity(t *testing.T) {
+	const regionID = "7fd0bf23-9113-4b0c-ad50-001122334455"
+	client := func(t *testing.T, s *autoRenewServer) *Client {
+		handler := s.handler(t)
+		wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			for _, key := range []string{"region", "region_id"} {
+				if r.Header.Get(key) == regionID {
+					r.Header.Set(key, "region-id-2")
+				}
+			}
+			query := r.URL.Query()
+			if query.Get("region_id") == regionID {
+				query.Set("region_id", "region-id-2")
+				r.URL.RawQuery = query.Encode()
+			}
+			record := httptest.NewRecorder()
+			handler.ServeHTTP(record, r)
+			for key, values := range record.Header() {
+				for _, value := range values {
+					w.Header().Add(key, value)
+				}
+			}
+			w.WriteHeader(record.Code)
+			_, _ = w.Write([]byte(strings.ReplaceAll(record.Body.String(), "region-id-2", regionID)))
+		})
+		c := New(testutil.NewRetryConfig(t, wrapped))
+		now := time.UnixMilli(1790000000000)
+		c.now = func() time.Time { return now }
+		c.sleep = func(ctx context.Context, d time.Duration) error { now = now.Add(d); return ctx.Err() }
+		return c
+	}
+	for _, region := range []string{"", "HCM04", regionID} {
+		t.Run(region, func(t *testing.T) {
+			s := &autoRenewServer{}
+			c := client(t, s)
+			if _, err := c.GetProjectAutoRenew(context.Background(), &GetProjectAutoRenewInput{Region: region, ProjectID: "new-1"}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.PutProjectAutoRenew(context.Background(), &PutProjectAutoRenewInput{Region: region, ProjectID: "new-1", Enabled: vngcloud.Ptr(true), MaxPrice: 30000}); err != nil || s.puts != 1 {
+				t.Fatalf("put: %v, count %d", err, s.puts)
+			}
+		})
+	}
+	s := &autoRenewServer{overrides: map[string]string{"/internal/v1/projects": projectList(strings.Replace(newProjectJSON, `"regionName":"HCM04"`, `"regionName":"HAN02"`, 1))}}
+	_, err := client(t, s).PutProjectAutoRenew(context.Background(), &PutProjectAutoRenewInput{Region: regionID, ProjectID: "new-1", Enabled: vngcloud.Ptr(true), MaxPrice: 30000})
+	if err == nil || s.puts != 0 {
+		t.Fatalf("conflict: %v, puts %d", err, s.puts)
 	}
 }

@@ -17,7 +17,7 @@ const containerRegistryCreateRepositoryNote = "Always creates a private reposito
 	"exists, so the create must not be sent again. The server requires --name to be 6 to 20 characters of " +
 	"lowercase letters, digits, '_' or '-', starting with a letter or digit, and refuses any other name with 400."
 
-const containerRegistryDeleteRepositoryNote = "Refuses, before any request, a repository that still holds " +
+const containerRegistryDeleteRepositoryNote = "Reads the repository. Refuses before deletion when a repository still holds " +
 	"images (error code RepositoryNotEmpty); delete the images with docker or the console first. Attached " +
 	"users are not a guard: they keep existing and lose access to the deleted repository. Without --no-wait, " +
 	"waits up to 60 seconds for a read of the repository to report it gone; a timeout, or any other failure " +

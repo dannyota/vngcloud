@@ -132,7 +132,7 @@ func autoRenewPreview(state *ProjectAutoRenew, explicit *int) int {
 }
 
 func (c *Client) readAutoRenew(ctx context.Context, op, region, projectID string) (*autoRenewObservation, error) {
-	id, err := c.regionID(ctx, op, region)
+	id, regionName, err := c.resolveRegion(ctx, op, region)
 	if err != nil {
 		return nil, err
 	}
@@ -215,16 +215,7 @@ func (c *Client) readAutoRenew(ctx context.Context, op, region, projectID string
 	if p.RegionName == "" || p.EnableAutoRenew == nil {
 		return nil, projectResponseError(op, "project has no region name or explicit renewal state")
 	}
-	expected := region
-	if expected == "" {
-		switch c.c.Region() {
-		case "hcm-3":
-			expected = "HCM04"
-		case "han-1":
-			expected = "HAN02"
-		}
-	}
-	if !strings.EqualFold(p.RegionName, expected) {
+	if !strings.EqualFold(p.RegionName, regionName) {
 		return nil, projectResponseError(op, "project region identity conflicts")
 	}
 	state := &ProjectAutoRenew{ProjectID: projectID, Region: p.RegionName, ProjectName: p.Name, EndBillingTime: *resource.EndBillingTime, EndTime: end, RenewType: resource.RenewType, PriceStatus: "Unavailable", PriceErrorCode: "NotRequested"}

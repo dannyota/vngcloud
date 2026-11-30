@@ -13,7 +13,7 @@ var docServiceIntro = map[string]string{
 	"tagging": taggingServiceIntroNote,
 }
 
-const iamServiceAccountGuardNote = "Refuses, before any request, with error code SelfChange when the service " +
+const iamServiceAccountGuardNote = "Reads the caller, service account, and its policies. Refuses before the mutation, with error code SelfChange when the service " +
 	"account is the caller's own token, or the caller's own type is a service account (every service account " +
 	"target is refused then, not only the caller's own ID), and PrivilegedChange when the target holds a " +
 	"policy that grants an IAM write right; see the IAM design's guard rules. Neither guard has a flag or " +
@@ -63,12 +63,12 @@ const iamPolicyDocumentNote = "Statements has no flag of its own; set it with --
 	"```json\n{\"statements\": [{\"effect\": \"allow\", \"actions\": [\"vserver:ListServers\"], " +
 	"\"resources\": [\"*\"]}]}\n```"
 
-const iamCreatePolicyNote = "Refuses, before any request, with error code PrivilegedChange when the statements " +
+const iamCreatePolicyNote = "Reads the caller and IAM actions. Refuses before the create, with error code PrivilegedChange when the statements " +
 	"grant an IAM write action; see the IAM design's guard rules. Never retried after a failure that may have " +
 	"already reached the server: list policies by --name before creating it again rather than repeating this " +
 	"command.\n\n" + iamPolicyDocumentNote
 
-const iamUpdatePolicyNote = "Refuses, before any request, with error code ManagedPolicy when the policy is " +
+const iamUpdatePolicyNote = "Reads the caller, policy, IAM actions, and attachments. Refuses before the update, with error code ManagedPolicy when the policy is " +
 	"managed, and PrivilegedChange when its current or proposed statements grant an IAM write action, or it is " +
 	"attached to a protected principal or group; see the IAM design's guard rules. Sends a full PUT, filling any " +
 	"field left unset (Name, Description, Statements) from the policy's own current state first, so leaving out " +
@@ -76,11 +76,11 @@ const iamUpdatePolicyNote = "Refuses, before any request, with error code Manage
 	"identify the policy and carry its name and description. Sends once; an uncertain replacement returns " +
 	"ErrNotSettled with the policy ID. Read and reconcile before another write.\n\n" + iamPolicyDocumentNote
 
-const iamDeletePolicyNote = "Refuses, before any request, with error code ManagedPolicy when the policy is " +
+const iamDeletePolicyNote = "Reads the caller, policy, and attachments. Refuses before the delete, with error code ManagedPolicy when the policy is " +
 	"managed, and ResourceInUse when it is attached to a group, an IAM user, or a service account; see the IAM " +
 	"design's guard rules."
 
-const iamServiceAccountPolicyAttachGuardNote = "Refuses, before any request, with error code SelfChange when the " +
+const iamServiceAccountPolicyAttachGuardNote = "Reads the caller, service account, policy, and attached policies. Refuses before the mutation, with error code SelfChange when the " +
 	"caller's own type is a service account, and PrivilegedChange when the policy grants an IAM write action or " +
 	"the target service account already holds one; see the IAM design's guard rules. Neither guard has a flag " +
 	"or Input field that turns it off."
@@ -97,11 +97,11 @@ const iamUpdateGroupNote = "Changes no one's rights and has no guard beyond read
 	"reading the group first to fill Name when left unset, since the request requires a name either way; " +
 	"Description is sent only when set, and left as is otherwise."
 
-const iamDeleteGroupNote = "Refuses, before any request, with error code ResourceInUse when the group has a " +
+const iamDeleteGroupNote = "Reads the group members and policy attachments. Refuses before the delete, with error code ResourceInUse when the group has a " +
 	"member or an attached policy, protected or not: removing it would silently take rights from whatever it " +
 	"is attached to. See the IAM design's guard rules."
 
-const iamGroupMembershipGuardNote = "Refuses, before any request, with error code SelfChange when the user is " +
+const iamGroupMembershipGuardNote = "Reads the caller, user, group memberships, and policies. Refuses before the mutation, with error code SelfChange when the user is " +
 	"the caller or the group is one the caller already belongs to, and PrivilegedChange when the user or the " +
 	"group otherwise holds a privileged policy; see the IAM design's guard rules. Neither guard has a flag or " +
 	"Input field that turns it off."
@@ -109,7 +109,7 @@ const iamGroupMembershipGuardNote = "Refuses, before any request, with error cod
 var iamAddUserToGroupNote = iamGroupMembershipGuardNote
 var iamRemoveUserFromGroupNote = iamGroupMembershipGuardNote
 
-const iamGroupPolicyAttachGuardNote = "Refuses, before any request, with error code SelfChange when the group is " +
+const iamGroupPolicyAttachGuardNote = "Reads the caller, group membership, and policies. Refuses before the mutation, with error code SelfChange when the group is " +
 	"one the caller already belongs to, and PrivilegedChange when the policy grants an IAM write action or the " +
 	"group otherwise holds one; see the IAM design's guard rules. Neither guard has a flag or Input field that " +
 	"turns it off."
@@ -117,7 +117,7 @@ const iamGroupPolicyAttachGuardNote = "Refuses, before any request, with error c
 var iamAttachGroupPolicyNote = iamGroupPolicyAttachGuardNote
 var iamDetachGroupPolicyNote = iamGroupPolicyAttachGuardNote
 
-const iamUserPolicyAttachGuardNote = "Refuses, before any request, with error code SelfChange when the user is " +
+const iamUserPolicyAttachGuardNote = "Reads the caller, user, group memberships, and policies. Refuses before the mutation, with error code SelfChange when the user is " +
 	"the caller, and PrivilegedChange when the policy grants an IAM write action or the user otherwise holds " +
 	"one, directly or through a group; see the IAM design's guard rules. Neither guard has a flag or Input " +
 	"field that turns it off."

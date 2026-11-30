@@ -129,7 +129,7 @@ vngcloud loadbalancer create-pool --load-balancer-id <load-balancer-id> --name <
 
 Kind: Write, destructive.
 
-Refuses, before any request, a certificate a listener still uses (error code ResourceInUse), read first with get-certificate. A deleted certificate needs its key again to re-import, and the key may no longer exist anywhere else, so this needs --yes.
+Reads the certificate. Refuses before deletion when a certificate a listener still uses (error code ResourceInUse), read first with get-certificate. A deleted certificate needs its key again to re-import, and the key may no longer exist anywhere else, so this needs --yes.
 
 | Flag | Type | Required |
 |-|-|-|
@@ -191,7 +191,7 @@ vngcloud loadbalancer delete-policy --load-balancer-id <load-balancer-id> --list
 
 Kind: Write, destructive.
 
-Refuses, before any request, a pool a listener still names as its default pool (error code ResourceInUse), found by listing the load balancer's listeners; a policy that redirects to the pool is left to the server's own refusal, which this command maps the same way.
+Lists listeners. Refuses before deletion when a pool a listener still names as its default pool (error code ResourceInUse), found by listing the load balancer's listeners; a policy that redirects to the pool is left to the server's own refusal, which this command maps the same way.
 
 | Flag | Type | Required |
 |-|-|-|
