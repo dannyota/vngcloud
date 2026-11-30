@@ -33,7 +33,8 @@ their conventions last. Four problems need one answer each:
    a pointer field only when the user gives its flag.
 4. IDs in write paths are checked. The SDK rejects a path ID outside
    `^[A-Za-z0-9-]+$` before any request. A service whose IDs need other
-   characters states its pattern in its design.
+   characters states its pattern in its design. The error names the field
+   and pattern, never the rejected value.
 5. The SDK checks only required fields and input shape. Value rules, such as
    name patterns and limits, stay on the server, so a server change never
    blocks a valid request.

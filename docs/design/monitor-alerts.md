@@ -214,8 +214,9 @@ with `ErrUnexpectedStatus` until a design covers it.
 `CreateLogProjectInput` has `Name` (r), `Description`, `Class` (empty
 sends `Basic`), `RetentionDays`, `GBPerDay`, `MaxPrice` (VND a month), and
 `NoWait`. `RetentionDays` 0 picks the class's option when it has only
-one. `GBPerDay` 0 sends the option's `minSize`. A class or retention the
-class list lacks returns `ErrInvalidInput` and orders nothing. The SDK
+one. `GBPerDay` 0 sends the option's `minSize`. An `int` overflow of
+`GBPerDay` x retention, or a class or retention the class list lacks,
+returns `ErrInvalidInput` before any quote or order. The SDK
 sends `quantity` = `GBPerDay` x `RetentionDays`, `monthPeriod` 1,
 `buyWith` `{}`, `pay` true, and the console's `redirectUrl`. One builder
 makes the quote and the create body (ADR 0002 rule 8).
@@ -227,9 +228,8 @@ to the quote and then the order. When `optimumPrice` exceeds `MaxPrice`,
 it returns `ErrPriceAboveMax` naming both amounts and orders nothing, so
 `CreateLogProjectInput{Name: "app"}` buys only a free Basic project. A
 quote without a price returns an `*APIError` and orders nothing. The price
-can change in the one request between quote and order. The Output holds
-`OrderID`, which a free order leaves empty, and the project after the
-wait.
+can change in the one request between quote and order. Output holds
+`OrderID` (empty for a free order) and the project after the wait.
 
 `pay: true` charges the account balance at once, as the console does for
 IAM users. `pay: false` returns a payment URL for a browser, which an
@@ -292,7 +292,7 @@ returns the response at once. Other writes are synchronous.
 |-|-|-|
 | Missing field, bad ID shape | `ErrInvalidInput`, no request | `InvalidUsage`, 2 |
 | Unknown class or retention | `ErrInvalidInput`, no order | `InvalidUsage`, 2 |
-| No channel with the ID | Not-found sentinel | `NotFound`, 4 |
+| No channel with the ID (whole ID in the known message) | Not-found sentinel | `NotFound`, 4 |
 | Wrong or expired OTP | `ErrOTPRejected`, no create | `OTPRejected`, 1 |
 | Quote above `MaxPrice` | `ErrPriceAboveMax`, no order | `PriceAboveMax`, 1 |
 | Wait failed or timed out | `ErrFailed`, `ErrNotSettled` | `WriteFailed`, `NotSettled`, 1 |

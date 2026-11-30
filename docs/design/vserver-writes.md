@@ -356,7 +356,7 @@ No flag prints the private key: stdout reaches transcripts and CI logs.
 | Missing field, bad ID, bad prefix, port, or public key shape, empty update | `ErrInvalidInput`, no request | `InvalidUsage`, 2 |
 | World-open ingress without `--yes` | No request | `InvalidUsage`, 2 |
 | `--secret-file` exists or its directory is missing | No request | `InvalidUsage`, 2 |
-| Unknown group, rule, or key; rule not in the named group | `NotFound` | `NotFound`, 4 |
+| Unknown group, rule, or key; rule not in the named group | `NotFound` | `NotFound`, 4 (a 400 counts only when its known message names the whole requested ID) |
 | Update or delete of a system group | `ErrSystemGroup`, no request | `SystemSecurityGroup`, 1 |
 | Delete of a group with servers, or the server's in-use refusal | `ErrSecurityGroupInUse` | `SecurityGroupInUse`, 1 |
 | Group `ERROR` after create | `ErrFailed`, with Output | `WriteFailed`, 1 |
