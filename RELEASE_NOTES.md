@@ -1,5 +1,18 @@
 # Release Notes
 
+## v1.8.5 - Region UUIDs for auto-renew and accurate guard help
+
+- `storage get-project-auto-renew` and `put-project-auto-renew` accept a
+  vStorage region UUID, as their help says. Before, a UUID failed with
+  "project region identity conflicts".
+- Help and wiki notes for 26 guarded IAM, load balancer, network, volume, and
+  container registry commands now name the reads the guard makes and say the
+  refusal comes before the write, instead of "before any request". IAM notes
+  and GoDoc also name `PrivilegedChange` for protected group members and
+  `SelfChange` for service-account callers.
+- `pricing estimate` and compute flavor price notes now say shared
+  authentication and cache waits observe cancellation.
+
 ## v1.8.4 - Errors no longer echo rejected input
 
 - SDK and CLI validation and usage errors name the field or flag and the
