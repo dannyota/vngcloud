@@ -7,6 +7,8 @@ import (
 	"io"
 	"reflect"
 	"strings"
+
+	"danny.vn/vngcloud/internal/jsonresponse"
 )
 
 // maxCLIInputJSONSize caps how much a --cli-input-json file:// value reads,
@@ -34,6 +36,10 @@ func applyCLIInputJSON(raw string, target any, presence ...map[string]bool) erro
 	data, err := cliInputJSONBytes(raw)
 	if err != nil {
 		return err
+	}
+
+	if err := jsonresponse.ValidateStrict(data, target); err != nil {
+		return newUsageError("--cli-input-json: %s", err)
 	}
 
 	dec := json.NewDecoder(bytes.NewReader(data))

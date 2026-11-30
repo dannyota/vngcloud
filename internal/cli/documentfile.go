@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"danny.vn/vngcloud/iam"
+	"danny.vn/vngcloud/internal/jsonresponse"
 )
 
 // policyDocumentFlagName is the flag create-policy and update-policy
@@ -78,6 +79,9 @@ func readPolicyDocumentFile(path string) ([]iam.Statement, error) {
 // left after that one JSON value: a second object, or plain garbage, both of
 // which mean data was not exactly one JSON document.
 func decodeExactlyOneJSONObject(data []byte, target any) error {
+	if err := jsonresponse.ValidateStrict(data, target); err != nil {
+		return err
+	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(target); err != nil {

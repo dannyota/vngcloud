@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
+	"strconv"
 	"time"
+	"unicode/utf8"
 )
 
 // timeType lets encodeValue recognize time.Time by reflect.Type instead of a
@@ -47,7 +49,7 @@ func (e *jsonEncoder) encode(v reflect.Value, depth int) error {
 		return nil
 	}
 	if v.Type() == reflect.TypeOf(json.RawMessage(nil)) && !v.IsNil() {
-		return e.encodeScalar(v)
+		return e.encodeRawJSON(v.Bytes())
 	}
 	switch v.Kind() {
 	case reflect.Interface:
@@ -80,6 +82,66 @@ func (e *jsonEncoder) encode(v reflect.Value, depth int) error {
 	default:
 		return e.encodeScalar(v)
 	}
+}
+
+func (e *jsonEncoder) encodeRawJSON(raw []byte) error {
+	data, err := json.Marshal(json.RawMessage(raw))
+	if err != nil {
+		return fmt.Errorf("cli: encoding json.RawMessage: %w", err)
+	}
+	for i := 0; i < len(data); {
+		if data[i] != '"' {
+			e.buf = append(e.buf, data[i])
+			i++
+			continue
+		}
+		start := i
+		i++
+		invalid := false
+		for i < len(data) {
+			if data[i] == '\\' {
+				if data[i+1] == 'u' {
+					code, _ := strconv.ParseUint(string(data[i+2:i+6]), 16, 16)
+					if code >= 0xd800 && code <= 0xdbff {
+						if i+12 <= len(data) && data[i+6] == '\\' && data[i+7] == 'u' {
+							next, _ := strconv.ParseUint(string(data[i+8:i+12]), 16, 16)
+							if next >= 0xdc00 && next <= 0xdfff {
+								i += 12
+								continue
+							}
+						}
+						invalid = true
+					} else if code >= 0xdc00 && code <= 0xdfff {
+						invalid = true
+					}
+					i += 6
+					continue
+				}
+				i += 2
+				continue
+			}
+			if data[i] == '"' {
+				i++
+				break
+			}
+			i++
+		}
+		token := data[start:i]
+		if !invalid && utf8.Valid(token) {
+			e.buf = append(e.buf, token...)
+			continue
+		}
+		var value string
+		if err := json.Unmarshal(token, &value); err != nil {
+			return err
+		}
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return err
+		}
+		e.buf = append(e.buf, encoded...)
+	}
+	return nil
 }
 
 func (e *jsonEncoder) encodeScalar(v reflect.Value) error {
