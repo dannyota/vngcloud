@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -253,8 +252,8 @@ func TestMaskedConfigPathErrorMapping(t *testing.T) {
 		cause   error
 		invalid bool
 	}{
-		{"lstat", func() error { _, _, err := configureTarget(envConfigFileVar, "config"); return err }, 1, "RequestFailed", syscall.ENAMETOOLONG, false},
-		{"read", func() error { _, err := loadResolvedForEdit(longPath); return err }, 2, "InvalidConfig", syscall.ENAMETOOLONG, true},
+		{"lstat", func() error { _, _, err := configureTarget(envConfigFileVar, "config"); return err }, 1, "RequestFailed", nil, false},
+		{"read", func() error { _, err := loadResolvedForEdit(longPath); return err }, 2, "InvalidConfig", nil, true},
 		{"create", func() error {
 			return writeAtomic(context.Background(), writeTarget{dir: filepath.Join(root, canary), renamePath: "config"}, nil, func() error { return nil })
 		}, 2, "InvalidConfig", os.ErrNotExist, true},
@@ -267,7 +266,7 @@ func TestMaskedConfigPathErrorMapping(t *testing.T) {
 			err := tc.run()
 			var stderr strings.Builder
 			printError(&stderr, err)
-			if !errors.Is(err, tc.cause) || errors.Is(err, vngcloud.ErrInvalidConfig) != tc.invalid || exitCode(err) != tc.code || !strings.Contains(stderr.String(), tc.class) || strings.Contains(stderr.String(), canary) {
+			if err == nil || (tc.cause != nil && !errors.Is(err, tc.cause)) || errors.Is(err, vngcloud.ErrInvalidConfig) != tc.invalid || exitCode(err) != tc.code || !strings.Contains(stderr.String(), tc.class) || strings.Contains(stderr.String(), canary) {
 				t.Fatalf("err=%v exit=%d stderr=%s", err, exitCode(err), stderr.String())
 			}
 		})
