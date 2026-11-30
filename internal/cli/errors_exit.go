@@ -10,6 +10,7 @@ import (
 	"danny.vn/vngcloud/containerregistry"
 	"danny.vn/vngcloud/dns"
 	"danny.vn/vngcloud/iam"
+	"danny.vn/vngcloud/internal/transport"
 	"danny.vn/vngcloud/monitor"
 	"danny.vn/vngcloud/network"
 	"danny.vn/vngcloud/pricing"
@@ -25,7 +26,7 @@ import (
 // credentials and every login failure exit 3. A not-found result exits 4.
 // Every remaining usage or config problem exits 2. Anything else exits 1.
 func exitCode(err error) int {
-	if errors.Is(err, compute.ErrOpenLogin) || errors.Is(err, monitor.ErrQuotaStatusIncomplete) {
+	if errors.Is(err, transport.ErrCredentialLimit) || errors.Is(err, compute.ErrOpenLogin) || errors.Is(err, monitor.ErrQuotaStatusIncomplete) {
 		return 1
 	}
 	var resetFileErr resetPasswordFileError

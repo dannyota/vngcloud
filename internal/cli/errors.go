@@ -13,6 +13,7 @@ import (
 	"danny.vn/vngcloud/dns"
 	"danny.vn/vngcloud/iam"
 	"danny.vn/vngcloud/internal/core"
+	"danny.vn/vngcloud/internal/transport"
 	"danny.vn/vngcloud/loadbalancer"
 	"danny.vn/vngcloud/monitor"
 	"danny.vn/vngcloud/network"
@@ -195,6 +196,21 @@ const noCDNAPIKeyMessage = "no vCDN API key: pipe it to `vngcloud configure set 
 // either its "vng." prefix or an existing system tag the pre-write read
 // found, so nothing was sent).
 func classify(err error) errorEnvelope {
+	if errors.Is(err, transport.ErrCredentialLimit) {
+		if errors.Is(err, monitor.ErrQuotaStatusIncomplete) {
+			return errorEnvelope{Code: "QuotaStatusIncomplete", Message: monitor.ErrQuotaStatusIncomplete.Error(), Operation: "monitor.GetQuotaStatus"}
+		}
+		code := "InvalidResponse"
+		if errors.Is(err, core.ErrNotSettled) {
+			code = "NotSettled"
+		}
+		env := errorEnvelope{Code: code, Message: err.Error()}
+		var api *vngcloud.APIError
+		if errors.As(err, &api) {
+			env.Operation = api.Operation
+		}
+		return env
+	}
 	if errors.Is(err, vngcloud.ErrHistoryIncomplete) {
 		result := errorEnvelope{Code: "HistoryIncomplete", Message: "billing history is incomplete; result withheld"}
 		var api *vngcloud.APIError

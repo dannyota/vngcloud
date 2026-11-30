@@ -5,13 +5,51 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 )
+
+func TestCredentialScreenRejectsJarCookies(t *testing.T) {
+	var cookies []string
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cookies = append(cookies, r.Header.Get("Cookie"))
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer server.Close()
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jar.SetCookies(u, []*http.Cookie{{Name: "unobserved", Value: "cookie-secret", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode}})
+	client := server.Client()
+	client.Jar = jar
+	transportClient := New(Config{HTTPClient: client})
+	ctx := WithCredentialScreen(context.Background(), func([]string) error { return nil })
+	if err := transportClient.DoJSON(ctx, Request{URL: server.URL}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := transportClient.DoJSON(context.Background(), Request{URL: server.URL}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(cookies) != 2 || cookies[0] != "" || !strings.Contains(cookies[1], "cookie-secret") {
+		t.Fatalf("cookies=%v", cookies)
+	}
+	notSent := false
+	err = transportClient.DoJSON(ctx, Request{URL: server.URL, Headers: map[string]string{"Cookie": "explicit=secret"}, NotSent: &notSent}, nil)
+	if err == nil || !notSent || len(cookies) != 2 {
+		t.Fatalf("explicit cookie: err=%v notSent=%v sends=%d", err, notSent, len(cookies))
+	}
+}
 
 func TestCredentialScopeConcurrentAdmission(t *testing.T) {
 	ctx, scope := WithCredentialScope(context.Background())
@@ -355,7 +393,7 @@ func TestCredentialScopeRecordsMutationHandoff(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			scope.WithOutcomeSnapshot(func(_ []string, sent bool, _ error) {
+			scope.WithFinalSnapshot(func(_ []string, _ []string, sent bool, _ error) {
 				if sent == readOnly {
 					t.Fatalf("mutationSent=%t sideEffectFree=%t", sent, readOnly)
 				}

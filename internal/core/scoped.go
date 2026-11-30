@@ -48,7 +48,7 @@ func scopedValueReflects(value reflect.Value, values []string) bool {
 		}
 	case reflect.Map:
 		for rows := value.MapRange(); rows.Next(); {
-			if scopedValueReflects(rows.Key(), values) || scopedValueReflects(rows.Value(), values) {
+			if scopedValueReflects(rows.Value(), values) {
 				return true
 			}
 		}
@@ -85,8 +85,11 @@ func Scoped[T any](ctx context.Context, op string, call func(context.Context) (*
 		}
 		raw, marshalErr := json.Marshal(out)
 		unsafe := marshalErr != nil || scopedValueReflects(reflect.ValueOf(out), values)
-		for _, value := range values {
-			unsafe = unsafe || value != "" && bytes.Contains(raw, []byte(value))
+		if marshalErr == nil {
+			var rendered any
+			decoder := json.NewDecoder(bytes.NewReader(raw))
+			decoder.UseNumber()
+			unsafe = unsafe || decoder.Decode(&rendered) != nil || scopedValueReflects(reflect.ValueOf(rendered), values)
 		}
 		if unsafe {
 			out = nil

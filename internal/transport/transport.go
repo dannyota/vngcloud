@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
@@ -250,7 +251,8 @@ func (c *Client) DoJSON(ctx context.Context, req Request, out any) error {
 // on error, so a caller can build an error envelope that names the actual
 // status a 2xx response carried.
 func (c *Client) DoJSONStatus(ctx context.Context, req Request, out any) (int, error) {
-	if req.NoCookies {
+	_, screened := ctx.Value(credentialScreenKey{}).(func([]string) error)
+	if req.NoCookies || screened {
 		return c.doJSONStatus(ctx, req, out, c.rawClient())
 	}
 	return c.doJSONStatus(ctx, req, out, c.httpClient)
@@ -406,6 +408,14 @@ func (c *Client) backoff(attempt int, retryAfter time.Duration) time.Duration {
 // attempt (empty when SkipAuth is set or no token was available), so a
 // caller handling a 401 knows exactly which token to invalidate.
 func (c *Client) send(ctx context.Context, req Request, client *http.Client) (int, string, []byte, string, error) {
+	_, screened := ctx.Value(credentialScreenKey{}).(func([]string) error)
+	if screened {
+		for key, value := range req.Headers {
+			if value != "" && (strings.EqualFold(key, "Cookie") || strings.EqualFold(key, "Cookie2")) {
+				return 0, "", nil, "", &APIError{Operation: req.Operation, Code: "InvalidResponse", Message: "screened request cannot use cookies"}
+			}
+		}
+	}
 	body, err := jsonBody(req.Body)
 	if err != nil {
 		return 0, "", nil, "", &APIError{Operation: req.Operation, Err: sanitizeNetworkError(err, req.redactValues())}
@@ -415,7 +425,6 @@ func (c *Client) send(ctx context.Context, req Request, client *http.Client) (in
 	// it must return whatever it has. Once forces it to 0: exactly one
 	// attempt, whatever the response, per ADR 0003 rule 3.
 	maxAttempts := c.retryCount
-	_, screened := ctx.Value(credentialScreenKey{}).(func([]string) error)
 	sendClient := redirectClient(client)
 	if req.Once {
 		maxAttempts = 0

@@ -7,6 +7,12 @@ import (
 )
 
 type credentialScreenKey struct{}
+type privateResponsesKey struct{}
+
+//nolint:revive // Marks sensitive operation responses internally.
+func WithPrivateResponses(ctx context.Context) context.Context {
+	return context.WithValue(ctx, privateResponsesKey{}, true)
+}
 
 // WithCredentialScreen validates the credential snapshot at dispatch.
 func WithCredentialScreen(ctx context.Context, screen func([]string) error) context.Context {
@@ -29,6 +35,7 @@ func WithCredentialScreen(ctx context.Context, screen func([]string) error) cont
 
 func (r *Request) observeCredential(ctx context.Context, credential string) error {
 	var values []string
+	var privateValues []string
 	scope, scoped := ctx.Value(credentialScopeKey{}).(*CredentialScope)
 	if scoped {
 		var err error
@@ -40,14 +47,17 @@ func (r *Request) observeCredential(ctx context.Context, credential string) erro
 		if redactionErr != nil {
 			return &APIError{Operation: r.Operation, Code: "InvalidResponse", Message: "redaction safety limit exceeded; response withheld", Err: redactionErr}
 		}
+		privateValues = redactions
 		values = append(values, redactions...)
 	}
 	if !scoped {
 		return nil
 	}
-	// Later credentials can match earlier response fields. Suppress captures
-	// throughout the guarded operation, including its nested pricing calls.
-	r.Sensitive = true
+	_, screened := ctx.Value(credentialScreenKey{}).(func([]string) error)
+	private, _ := ctx.Value(privateResponsesKey{}).(bool)
+	if screened || private || len(privateValues) > 0 {
+		r.Sensitive = true
+	}
 	r.Redact = append([]string(nil), r.Redact...)
 	for _, value := range values {
 		if value != "" && !slices.Contains(r.Redact, value) {

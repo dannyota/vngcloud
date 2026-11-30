@@ -323,6 +323,12 @@ func (c *Client) runQuotaLifecycle(ctx context.Context, in quotaLifecycleInput) 
 			if attempt := c.quotaAttempts[in.kind]; attempt != nil {
 				c.scrubQuotaWriteResult(&attempt.result, values)
 			}
+			if out != nil {
+				copy := *out
+				copy.quota = copyLifecycleQuota(out.quota)
+				copy.sentAt = copyQuotaTime(out.sentAt)
+				out = &copy
+			}
 		})
 		finalized = true
 	}()

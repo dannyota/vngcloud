@@ -15,6 +15,22 @@ import (
 	"danny.vn/vngcloud/internal/transport"
 )
 
+func TestMonitorNameOnlyUpdateSuppressesPrivateCaptures(t *testing.T) {
+	captures := 0
+	client := New(testutil.NewConfigWithCapture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_, _ = fmt.Fprintf(w, currentCheckJSON, StatusEnabled)
+			return
+		}
+		w.WriteHeader(http.StatusBadRequest)
+	}), func(transport.Capture) { captures++ }))
+	name := "new-name"
+	_, _ = client.UpdateCheck(context.Background(), &UpdateCheckInput{CheckID: "chk-1", Name: &name})
+	if captures != 0 {
+		t.Fatalf("private captures=%d", captures)
+	}
+}
+
 func TestMonitorWriteSecretsWithheld(t *testing.T) {
 	const secret = "synthetic-request-header-canary"
 	for _, operation := range []string{"channel-create", "channel-update-read", "channel-update-write", "send-otp", "validate-otp", "check-create", "check-update", "check-followup"} {

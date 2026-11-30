@@ -28,6 +28,30 @@ import (
 	"danny.vn/vngcloud/storage"
 )
 
+func TestCredentialExhaustionOverridesNotFound(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		sent  bool
+		quota bool
+		code  string
+	}{
+		{"read", false, false, "InvalidResponse"},
+		{"write", true, false, "NotSettled"},
+		{"quota", false, true, "QuotaStatusIncomplete"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := core.ErrNotFound
+			core.FinalizeSnapshot("test.operation", transport.ErrCredentialLimit, tc.sent, &err, nil)
+			if tc.quota {
+				err = errors.Join(monitor.ErrQuotaStatusIncomplete, err)
+			}
+			if env := classify(err); env.Code != tc.code || exitCode(err) != 1 {
+				t.Fatalf("env=%+v exit=%d err=%v", env, exitCode(err), err)
+			}
+		})
+	}
+}
+
 func TestEstimateErrorMapping(t *testing.T) {
 	for _, tc := range []struct {
 		err  error

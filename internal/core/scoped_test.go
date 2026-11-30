@@ -9,6 +9,26 @@ import (
 	"danny.vn/vngcloud/internal/transport"
 )
 
+func TestScopedScreensValuesWithoutRejectingJSONKeys(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		value   map[string]string
+		wantErr bool
+	}{
+		{"key", map[string]string{"Items": "safe"}, false},
+		{"value", map[string]string{"safe": "Items"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, scope := transport.WithCredentialScope(context.Background())
+			_, _ = scope.Observe("Items")
+			out, err := Scoped(ctx, "test.Read", func(context.Context) (*map[string]string, error) { return &tc.value, nil })
+			if (err != nil) != tc.wantErr || (out == nil) != tc.wantErr {
+				t.Fatalf("out=%v err=%v", out, err)
+			}
+		})
+	}
+}
+
 func TestScopedExhaustionCannotBeOverriddenByHook(t *testing.T) {
 	ctx, scope := transport.WithCredentialScope(context.Background())
 	_, _ = scope.Observe(strings.Repeat("x", (1<<20)+1))

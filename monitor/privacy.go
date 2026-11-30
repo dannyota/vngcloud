@@ -33,6 +33,7 @@ type monitorPrivacy struct {
 }
 
 func monitorPrivateContext(ctx context.Context, values ...string) (context.Context, *monitorPrivacy) {
+	ctx = transport.WithPrivateResponses(ctx)
 	p := &monitorPrivacy{ctx: ctx}
 	p.add(values...)
 	return ctx, p

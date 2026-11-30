@@ -4,12 +4,40 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"danny.vn/vngcloud"
 	"danny.vn/vngcloud/internal/core"
 	"danny.vn/vngcloud/internal/transport"
 )
+
+func TestVNetworkZoneCacheRejectsExhaustedScope(t *testing.T) {
+	ctx, scope := transport.WithCredentialScope(context.Background())
+	_, _ = scope.Observe(strings.Repeat("x", (1<<20)+1))
+	c := newTestClient(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("unexpected request") }))
+	if c.cacheVNetworkZone(ctx, "zone-1") || c.vnetZoneID != "" {
+		t.Fatal("exhausted scope updated zone cache")
+	}
+}
+
+func TestListVPCsAllowsCredentialMatchingFieldNameAndCapturesResponse(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"listData":[],"page":1,"pageSize":1000,"totalPage":0,"totalItem":0}`))
+	}))
+	defer server.Close()
+	var captures atomic.Int32
+	cfg, err := vngcloud.NewConfig(vngcloud.WithRegion("hcm-3"), vngcloud.WithProjectID("project-1"), vngcloud.WithStaticToken("Items"), vngcloud.WithHTTPClient(server.Client()), vngcloud.WithEndpointOverrides(vngcloud.EndpointOverrides{VServer: server.URL}), vngcloud.WithResponseCapture(func(vngcloud.ResponseCapture) { captures.Add(1) }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := New(cfg).ListVPCs(context.Background(), &ListVPCsInput{Page: 1, Size: 1000})
+	if err != nil || out == nil || captures.Load() != 1 {
+		t.Fatalf("out=%v err=%v captures=%d", out, err, captures.Load())
+	}
+}
 
 func TestScopedNetworkReadsWithholdExhaustedOutput(t *testing.T) {
 	c := newTestClient(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("exhausted operation sent a request") }))

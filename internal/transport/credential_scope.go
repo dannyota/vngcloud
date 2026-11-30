@@ -121,28 +121,6 @@ func (s *CredentialScope) WithFinalSnapshot(fn func([]string, []string, bool, er
 	fn(append([]string(nil), s.values...), append([]string(nil), s.redactions...), s.mutationSent, err)
 }
 
-// WithOutcomeSnapshot calls fn with credentials and send evidence under the scope lock.
-func (s *CredentialScope) WithOutcomeSnapshot(fn func([]string, bool, error)) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var err error
-	if s.exhausted {
-		err = ErrCredentialLimit
-	}
-	fn(append([]string(nil), s.values...), s.mutationSent, err)
-}
-
-// WithSnapshot calls fn while admissions are excluded.
-func (s *CredentialScope) WithSnapshot(fn func([]string, error)) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var err error
-	if s.exhausted {
-		err = ErrCredentialLimit
-	}
-	fn(append([]string(nil), s.values...), err)
-}
-
 // Observe admits a credential and returns the retained snapshot.
 func (s *CredentialScope) Observe(value string) ([]string, error) {
 	s.mu.Lock()

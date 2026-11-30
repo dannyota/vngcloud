@@ -469,7 +469,7 @@ func TestSentCredentialsResetEachCall(t *testing.T) {
 
 func TestCredentialScopeAcrossCallsProtectsErrorsAndCaptures(t *testing.T) {
 	var sends int
-	var captures int
+	var captures []Capture
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		sends++
 		if sends == 1 {
@@ -481,7 +481,7 @@ func TestCredentialScopeAcrossCallsProtectsErrorsAndCaptures(t *testing.T) {
 	}))
 	defer srv.Close()
 	ctx, _ := WithCredentialScope(context.Background())
-	client := New(Config{HTTPClient: srv.Client(), TokenSource: &longTokens{}, Capture: func(Capture) { captures++ }})
+	client := New(Config{HTTPClient: srv.Client(), TokenSource: &longTokens{}, Capture: func(c Capture) { captures = append(captures, c) }})
 	if err := client.DoJSON(ctx, Request{URL: srv.URL}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -492,8 +492,13 @@ func TestCredentialScopeAcrossCallsProtectsErrorsAndCaptures(t *testing.T) {
 	if !errors.As(err, &api) || api.StatusCode != 403 {
 		t.Fatalf("error=%v", err)
 	}
-	if strings.Contains(api.Code, "synthetic-token-") || strings.Contains(api.Message, "synthetic-token-") || captures != 0 {
-		t.Fatal("operation credential escaped redaction")
+	if strings.Contains(api.Code, "synthetic-token-") || strings.Contains(api.Message, "synthetic-token-") || len(captures) != 2 {
+		t.Fatal("operation credential escaped redaction or captures were lost")
+	}
+	for _, capture := range captures {
+		if strings.Contains(string(capture.Body), "synthetic-token-") {
+			t.Fatal("capture leaked an operation credential")
+		}
 	}
 }
 

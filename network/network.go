@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"reflect"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -617,14 +618,40 @@ func (c *Client) requireVNetworkZoneID(ctx context.Context) string {
 	}
 	for _, region := range out.Items {
 		if region.matches(c.c.Region()) && core.CheckPathID("network.ListVNetworkRegions", "ZoneID", region.UUID) == nil {
-			c.mu.Lock()
-			c.vnetZoneID = region.UUID
-			id := c.vnetZoneID
-			c.mu.Unlock()
-			return id
+			if c.cacheVNetworkZone(ctx, region.UUID) {
+				return region.UUID
+			}
+			return c.c.Region()
 		}
 	}
 	return c.c.Region()
+}
+
+func (c *Client) cacheVNetworkZone(ctx context.Context, id string) bool {
+	store := func() {
+		c.mu.Lock()
+		c.vnetZoneID = id
+		c.mu.Unlock()
+	}
+	scope := transport.CredentialScopeOf(ctx)
+	if scope == nil {
+		store()
+		return true
+	}
+	stored := false
+	scope.WithFinalSnapshot(func(values, _ []string, _ bool, err error) {
+		if err != nil {
+			return
+		}
+		for _, value := range values {
+			if value != "" && strings.Contains(id, value) {
+				return
+			}
+		}
+		store()
+		stored = true
+	})
+	return stored
 }
 
 func networkListQuery(name string, page, size int) url.Values {
