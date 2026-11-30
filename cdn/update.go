@@ -102,7 +102,7 @@ func (in *UpdateWebAcceleratorInput) check(op string) error {
 			return fmt.Errorf("%w: %s requires every rule action name to be non-empty", core.ErrInvalidInput, op)
 		}
 		if seen[name] {
-			return fmt.Errorf("%w: %s names the rule action %q more than once", core.ErrInvalidInput, op, limitMessage(name))
+			return core.InvalidInput(op, "RuleActions", "distinct action names")
 		}
 		seen[name] = true
 	}

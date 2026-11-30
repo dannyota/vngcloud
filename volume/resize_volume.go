@@ -48,7 +48,7 @@ func buildResizeVolumeBody(op string, in *ResizeVolumeInput, current Volume) (re
 		return resizeVolumeBody{}, err
 	}
 	if in.Size <= 0 || uint64(in.Size) <= current.Size {
-		return resizeVolumeBody{}, fmt.Errorf("%w: %s: Size %d must be greater than the current size %d", core.ErrInvalidInput, op, in.Size, current.Size)
+		return resizeVolumeBody{}, core.InvalidInput(op, "Size", "greater than the current size")
 	}
 	return resizeVolumeBody{NewSize: in.Size, NewVolumeTypeID: current.VolumeTypeID}, nil
 }

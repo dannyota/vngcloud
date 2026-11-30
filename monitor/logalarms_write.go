@@ -338,10 +338,10 @@ func (c *Client) UpdateLogAlarm(ctx context.Context, in *UpdateLogAlarmInput) (*
 		return nil, err
 	}
 	if current.Kind != AlarmKindLog {
-		return nil, fmt.Errorf("%w: %s: alarm %s is not a log alarm", core.ErrInvalidInput, op, in.AlarmID)
+		return nil, core.InvalidInput(op, "AlarmID", "a log alarm")
 	}
 	if !logAlarmSettled(current.Status) {
-		return nil, fmt.Errorf("%w: %s: alarm %s is still settling (status %q); retry once it reads %s", core.ErrInvalidInput, op, in.AlarmID, current.Status, LogAlarmStatusActive)
+		return nil, fmt.Errorf("%w: %s: alarm is still settling; retry once it reads %s", core.ErrInvalidInput, op, LogAlarmStatusActive)
 	}
 	if err := checkLogAlarmUpdatable(op, in.AlarmID, current); err != nil {
 		return nil, err
@@ -537,7 +537,7 @@ func (c *Client) DeleteLogAlarm(ctx context.Context, in *DeleteLogAlarmInput) (*
 		return nil, err
 	}
 	if current.Kind != AlarmKindLog {
-		return nil, fmt.Errorf("%w: %s: alarm %s is not a log alarm", core.ErrInvalidInput, op, in.AlarmID)
+		return nil, core.InvalidInput(op, "AlarmID", "a log alarm")
 	}
 
 	req := transport.Request{

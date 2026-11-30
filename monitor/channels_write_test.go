@@ -867,7 +867,7 @@ func TestUpdateChannelRejectsWebhookWithOTP(t *testing.T) {
 		}
 		getCalls++
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"lstData":[{"id":"ch-1","name":"old-name","address":"https://example.com/hook",
+		_, _ = w.Write([]byte(`{"lstData":[{"id":"canary98765","name":"old-name","address":"https://example.com/hook",
 			"typeNotification":{"id":"type-webhook","name":"Webhook","description":"Webhook"},
 			"createdDate":"2026-09-26T00:00:00"}],
 			"page":1,"pageSize":10000,"totalPage":1,"totalItem":1}`))
@@ -875,12 +875,12 @@ func TestUpdateChannelRejectsWebhookWithOTP(t *testing.T) {
 
 	newName := "new-name"
 	_, err := client.UpdateChannel(context.Background(), &UpdateChannelInput{
-		ChannelID: "ch-1",
+		ChannelID: "canary98765",
 		Name:      &newName,
 		OTPRef:    "ref-1",
 		OTP:       "111111",
 	})
-	if !errors.Is(err, core.ErrInvalidInput) {
+	if !errors.Is(err, core.ErrInvalidInput) || strings.Contains(err.Error(), "canary98765") {
 		t.Fatalf("UpdateChannel() error = %v, want ErrInvalidInput", err)
 	}
 	if getCalls != 1 {

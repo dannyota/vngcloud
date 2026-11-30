@@ -322,10 +322,10 @@ func (catalog *StorageCatalog) Resolve(op, name string, quota int64) (StorageSpe
 		return StorageSpec{}, fmt.Errorf("%w: %s: unavailable or ambiguous project type, purchase, or quota", core.ErrInvalidInput, op)
 	}
 	if quota < catalog.MinQuota {
-		return StorageSpec{}, fmt.Errorf("%w: %s: QuotaGB %d is below the region minimum of %d GB", core.ErrInvalidInput, op, quota, catalog.MinQuota)
+		return StorageSpec{}, fmt.Errorf("%w: %s: QuotaGB must be at least %d GB", core.ErrInvalidInput, op, catalog.MinQuota)
 	}
 	if quota > catalog.MaxQuota {
-		return StorageSpec{}, fmt.Errorf("%w: %s: QuotaGB %d is above the region maximum of %d GB", core.ErrInvalidInput, op, quota, catalog.MaxQuota)
+		return StorageSpec{}, fmt.Errorf("%w: %s: QuotaGB must be at most %d GB", core.ErrInvalidInput, op, catalog.MaxQuota)
 	}
 	var selected *StorageType
 	for i := range catalog.Types {
@@ -499,7 +499,7 @@ func ReadStorage(c *core.Client, s *discovery.Session, op, id string) (*StorageC
 }
 func ValidateStorageRegion(op, configured, name string) error {
 	if region := configured; name == "" && region != "hcm-3" && region != "han-1" {
-		return fmt.Errorf("%w: %s: unsupported config region %q", core.ErrInvalidInput, op, region)
+		return core.InvalidInput(op, "Region", "a supported config region or an explicit storage region")
 	}
 	return nil
 }

@@ -210,7 +210,7 @@ func (c *Client) CreateRepository(ctx context.Context, in *CreateRepositoryInput
 		return nil, err
 	}
 	if in.QuotaLimitGB < 1 {
-		return nil, fmt.Errorf("%w: %s requires QuotaLimitGB to be at least 1, got %d", core.ErrInvalidInput, op, in.QuotaLimitGB)
+		return nil, core.InvalidInput(op, "QuotaLimitGB", "at least 1")
 	}
 
 	var repo Repository

@@ -223,7 +223,7 @@ const goodStatement = `{"Effect":"Allow","Principal":"*","Action":"s3:GetObject"
 
 // TestPutBucketPolicyNamesTheMisspelledMember checks that a member whose name
 // matches a known name under case folding, but is not spelled exactly, is
-// refused before any request, and that the error names it and the spelling.
+// refused before any request, and that the error names the expected spelling.
 func TestPutBucketPolicyNamesTheMisspelledMember(t *testing.T) {
 	tests := map[string]struct{ policy, member, spelling string }{
 		"Statement":         {`{"statement":[` + goodStatement + `]}`, "statement", "Statement"},
@@ -251,8 +251,8 @@ func TestPutBucketPolicyNamesTheMisspelledMember(t *testing.T) {
 			if !errors.Is(err, vngcloud.ErrInvalidInput) {
 				t.Fatalf("err = %v, want ErrInvalidInput", err)
 			}
-			if want := `"` + tt.member + `"`; !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), `"`+tt.spelling+`"`) {
-				t.Fatalf("err = %v, want it to name %s and the spelling %q", err, want, tt.spelling)
+			if strings.Contains(err.Error(), `"`+tt.member+`"`) || !strings.Contains(err.Error(), `"`+tt.spelling+`"`) {
+				t.Fatalf("err = %v, want only the expected spelling %q", err, tt.spelling)
 			}
 			if sent.Load() != 0 {
 				t.Fatalf("%d request(s) sent, want 0", sent.Load())
@@ -292,9 +292,9 @@ func TestPutBucketPolicyRefusesIncompleteStatements(t *testing.T) {
 		{"no Effect", `{` + pr + `,` + act + `,` + res + `}`, "Effect"},
 		{"empty Effect", `{"Effect":"",` + pr + `,` + act + `,` + res + `}`, "Effect"},
 		{"Effect is not a string", `{"Effect":true,` + pr + `,` + act + `,` + res + `}`, "Effect"},
-		{"lower case principal", `{` + eff + `,"principal":"*",` + act + `,` + res + `}`, `member "principal"`},
-		{"lower case effect", `{"effect":"Allow",` + pr + `,` + act + `,` + res + `}`, `member "effect"`},
-		{"lower case aws in Principal", `{` + eff + `,"Principal":{"aws":"*"},` + act + `,` + res + `}`, `member "aws"`},
+		{"lower case principal", `{` + eff + `,"principal":"*",` + act + `,` + res + `}`, "must be spelled"},
+		{"lower case effect", `{"effect":"Allow",` + pr + `,` + act + `,` + res + `}`, "must be spelled"},
+		{"lower case aws in Principal", `{` + eff + `,"Principal":{"aws":"*"},` + act + `,` + res + `}`, "must be spelled"},
 		{"repeated AWS differing in case", `{` + eff + `,"Principal":{"AWS":["arn:aws:iam:::user/u"],"aws":"*"},` + act + `,` + res + `}`, "repeats a member name"},
 		{"repeated Effect differing in case", `{` + eff + `,"EFFECT":"Deny",` + pr + `,` + act + `,` + res + `}`, "repeats a member name"},
 		{"blank Principal string", `{` + eff + `,"Principal":" ",` + act + `,` + res + `}`, "Principal"},

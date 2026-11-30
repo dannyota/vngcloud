@@ -188,8 +188,7 @@ func checkPoolHTTPFields(op, healthCheckProtocol string, path, method, httpVersi
 		{"HealthCheckSuccessCode", successCode},
 	} {
 		if f.value != "" {
-			return fmt.Errorf("%w: %s: %s is only valid when HealthCheckProtocol is HTTP or HTTPS, got %q",
-				core.ErrInvalidInput, op, f.name, healthCheckProtocol)
+			return core.InvalidInput(op, "HealthCheckProtocol", "HTTP or HTTPS when "+f.name+" is set")
 		}
 	}
 	return nil
@@ -275,8 +274,7 @@ func (c *Client) CreatePool(ctx context.Context, in *CreatePoolInput) (*CreatePo
 	}
 	// A Layer 7 load balancer refuses every pool protocol but HTTP.
 	if lb.Type == TypeLayer7 && in.Protocol != PoolProtocolHTTP {
-		return nil, fmt.Errorf("%w: %s: a %s load balancer accepts only %s pools, got %q",
-			core.ErrInvalidInput, op, TypeLayer7, PoolProtocolHTTP, in.Protocol)
+		return nil, core.InvalidInput(op, "Protocol", "HTTP for a Layer 7 load balancer")
 	}
 
 	algorithm := in.Algorithm

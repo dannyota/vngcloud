@@ -72,7 +72,7 @@ func checkPEMCertificateBlocks(op, field, value string) error {
 			break
 		}
 		if block.Type != "CERTIFICATE" {
-			return fmt.Errorf("%w: %s: %s must hold only PEM CERTIFICATE blocks, found %q", core.ErrInvalidInput, op, field, block.Type)
+			return core.InvalidInput(op, field, "PEM CERTIFICATE blocks")
 		}
 		blocks++
 	}
@@ -95,7 +95,7 @@ func checkPrivateKeyPEM(op, privateKey string) error {
 		return fmt.Errorf("%w: %s: PrivateKey must hold exactly one PEM block", core.ErrInvalidInput, op)
 	}
 	if !strings.HasSuffix(block.Type, "PRIVATE KEY") {
-		return fmt.Errorf("%w: %s: PrivateKey must be a PEM block whose type ends in PRIVATE KEY, found %q", core.ErrInvalidInput, op, block.Type)
+		return core.InvalidInput(op, "PrivateKey", "a PEM block whose type ends in PRIVATE KEY")
 	}
 	return nil
 }

@@ -189,8 +189,7 @@ func (c *Client) regionID(ctx context.Context, op, name string) (string, error) 
 		case "han-1":
 			name = "HAN02"
 		default:
-			return "", fmt.Errorf("%w: %s requires Region: config region %q has no default vStorage region",
-				core.ErrInvalidInput, op, c.c.Region())
+			return "", core.InvalidInput(op, "Region", "an explicit vStorage region when the config region has no default")
 		}
 	}
 	c.regionMu.Lock()
@@ -231,7 +230,7 @@ func (c *Client) regionID(ctx context.Context, op, name string) (string, error) 
 	id, ok = c.regionIDs[strings.ToUpper(name)]
 	c.regionMu.Unlock()
 	if !ok {
-		return "", fmt.Errorf("%w: %s: unknown vStorage region %q", core.ErrInvalidInput, op, name)
+		return "", core.InvalidInput(op, "Region", "a known vStorage region")
 	}
 	return id, nil
 }

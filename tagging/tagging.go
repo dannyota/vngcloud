@@ -157,7 +157,7 @@ func (c *Client) TagResource(ctx context.Context, in *TagResourceInput) (*TagRes
 		return nil, err
 	}
 	if strings.HasPrefix(in.Key, systemTagPrefix) {
-		return nil, fmt.Errorf("%w: %s: key %q", ErrSystemTag, op, in.Key)
+		return nil, fmt.Errorf("%w: %s: Key must not be a system tag", ErrSystemTag, op)
 	}
 
 	current, err := c.listTags(ctx, op, in.ResourceID)
@@ -166,7 +166,7 @@ func (c *Client) TagResource(ctx context.Context, in *TagResourceInput) (*TagRes
 	}
 	system, user := splitTags(current)
 	if systemTagKey(system, in.Key) {
-		return nil, fmt.Errorf("%w: %s: resource %s: key %q", ErrSystemTag, op, in.ResourceID, in.Key)
+		return nil, fmt.Errorf("%w: %s: Key must not be a system tag", ErrSystemTag, op)
 	}
 
 	next, previous, changed := applyTag(user, in.Key, in.Value)
@@ -213,7 +213,7 @@ func (c *Client) UntagResource(ctx context.Context, in *UntagResourceInput) (*Un
 		return nil, err
 	}
 	if strings.HasPrefix(in.Key, systemTagPrefix) {
-		return nil, fmt.Errorf("%w: %s: key %q", ErrSystemTag, op, in.Key)
+		return nil, fmt.Errorf("%w: %s: Key must not be a system tag", ErrSystemTag, op)
 	}
 
 	current, err := c.listTags(ctx, op, in.ResourceID)
@@ -222,7 +222,7 @@ func (c *Client) UntagResource(ctx context.Context, in *UntagResourceInput) (*Un
 	}
 	system, user := splitTags(current)
 	if systemTagKey(system, in.Key) {
-		return nil, fmt.Errorf("%w: %s: resource %s: key %q", ErrSystemTag, op, in.ResourceID, in.Key)
+		return nil, fmt.Errorf("%w: %s: Key must not be a system tag", ErrSystemTag, op)
 	}
 
 	next, previous, changed := applyUntag(user, in.Key)

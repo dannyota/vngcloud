@@ -242,7 +242,7 @@ func checkProfileExists(profile string, configFile, credsFile ini.File) error {
 	_, inConfig := configFile.Section(configSectionName(profile))
 	_, inCreds := credsFile.Section(profile)
 	if !inConfig && !inCreds {
-		return fmt.Errorf("%w: profile %q not found in the config or credentials file", ErrInvalidConfig, profile)
+		return fmt.Errorf("%w: LoadConfig requires Profile to exist in the config or credentials file", ErrInvalidConfig)
 	}
 	return nil
 }
@@ -281,7 +281,7 @@ func resolveProjectID(optionValue, region string, explicitProfile bool, configSe
 // profile is explicit, then the profile's credentials section. Providers,
 // static tokens, service accounts, and IAM users win in that order within
 // options. Environment and file values never fill a selected partial set.
-func resolveCredentials(settings *clientConfig, explicitProfile bool, profile string, credsSection map[string]string) error {
+func resolveCredentials(settings *clientConfig, explicitProfile bool, _ string, credsSection map[string]string) error {
 	if settings.credentials != nil || settings.staticToken != "" {
 		return nil
 	}
@@ -317,22 +317,22 @@ func resolveCredentials(settings *clientConfig, explicitProfile bool, profile st
 
 	if id, secret := credsSection["client_id"], credsSection["client_secret"]; id != "" || secret != "" {
 		WithServiceAccountCredentials(id, secret, true).apply(settings)
-		return validateLoadedServiceAccount(settings.serviceAccount, fmt.Sprintf("profile %q in the credentials file", profile), "client_id", "client_secret")
+		return validateLoadedServiceAccount(settings.serviceAccount, "the selected profile in the credentials file", "client_id", "client_secret")
 	}
 	iamUser, missing, ok := credentialsFromSection(credsSection)
 	if ok {
 		if len(missing) > 0 {
-			return fmt.Errorf("%w: profile %q set some IAM User credentials but not: %s",
-				ErrNoCredentials, profile, strings.Join(missing, ", "))
+			return fmt.Errorf("%w: the selected profile set some IAM User credentials but not: %s",
+				ErrNoCredentials, strings.Join(missing, ", "))
 		}
 		settings.iamUser = iamUser
 		return nil
 	}
 
 	if explicitProfile {
-		return fmt.Errorf("%w: profile %q has no credentials", ErrNoCredentials, profile)
+		return fmt.Errorf("%w: the selected profile has no credentials", ErrNoCredentials)
 	}
-	return fmt.Errorf("%w: checked options, environment variables, and profile %q", ErrNoCredentials, profile)
+	return fmt.Errorf("%w: checked options, environment variables, and the selected profile", ErrNoCredentials)
 }
 
 // validateLoadedServiceAccount adds source labels without credential values.

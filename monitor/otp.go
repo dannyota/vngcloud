@@ -3,7 +3,6 @@ package monitor
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"time"
 
@@ -65,7 +64,7 @@ func (c *Client) SendChannelOTP(ctx context.Context, in *SendChannelOTPInput) (o
 		return nil, err
 	}
 	if !channelOTPTypes[in.Type] {
-		return nil, fmt.Errorf("%w: %s: Type must be Email, Slack, SMS, or Telegram, got %q", core.ErrInvalidInput, op, in.Type)
+		return nil, core.InvalidInput(op, "Type", "Email, Slack, SMS, or Telegram")
 	}
 
 	headerField := encodeChannelHeaders(in.Headers)

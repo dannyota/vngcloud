@@ -115,7 +115,7 @@ func poolMembersEqual(members []PoolMember, sent []poolMemberEntry) bool {
 func checkPoolMemberAddress(op, address string) error {
 	addr, err := netip.ParseAddr(address)
 	if err != nil || !addr.Is4() {
-		return fmt.Errorf("%w: %s: Address must be an IPv4 address, got %q", core.ErrInvalidInput, op, address)
+		return core.InvalidInput(op, "Address", "an IPv4 address")
 	}
 	return nil
 }
@@ -124,7 +124,7 @@ func checkPoolMemberAddress(op, address string) error {
 // 65535.
 func checkPoolMemberPort(op, field string, port int) error {
 	if port < 1 || port > 65535 {
-		return fmt.Errorf("%w: %s: %s must be 1 to 65535, got %d", core.ErrInvalidInput, op, field, port)
+		return core.InvalidInput(op, field, "1 to 65535")
 	}
 	return nil
 }
@@ -390,8 +390,7 @@ func (c *Client) AddPoolMember(ctx context.Context, in *AddPoolMemberInput) (*Ad
 				if poolMemberFieldsEqual(entries[i], wanted) {
 					return entries, false, nil
 				}
-				return nil, false, fmt.Errorf("%w: %s: pool %s already has a member at %s:%d; use update-pool-member to change it",
-					core.ErrInvalidInput, op, in.PoolID, in.Address, in.Port)
+				return nil, false, core.InvalidInput(op, "Address and Port", "a member not already in the pool; use update-pool-member to change it")
 			}
 			return append(entries, wanted), true, nil
 		})

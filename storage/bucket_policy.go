@@ -257,16 +257,14 @@ var knownMembers = []string{
 
 // misspelledMemberError reports a member name that matches a known name under
 // case folding without being spelled exactly.
-type misspelledMemberError struct{ name, want string }
+type misspelledMemberError struct{ want string }
 
 func (e *misspelledMemberError) Error() string {
 	return "member name is not spelled as the policy grammar requires"
 }
 
-// describe is the reason a caller shows. A name that folds to a known name
-// holds only letters of that name, so it never carries policy content.
 func (e *misspelledMemberError) describe() string {
-	return fmt.Sprintf("has the member %q, which must be spelled %q", e.name, e.want)
+	return fmt.Sprintf("has a member that must be spelled %q", e.want)
 }
 
 // foldKey maps every name that EqualFold treats as equal to the same string.
@@ -324,7 +322,7 @@ func decodeObject(raw []byte) (map[string]json.RawMessage, error) {
 		}
 		folded[key] = true
 		if want := canonicalMember(name); want != "" && want != name {
-			return nil, &misspelledMemberError{name: name, want: want}
+			return nil, &misspelledMemberError{want: want}
 		}
 		members[name] = value
 	}

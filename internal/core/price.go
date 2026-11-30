@@ -14,7 +14,7 @@ import (
 // including its own quote.
 func CheckMaxPrice(op string, maxPrice float64) error {
 	if math.IsNaN(maxPrice) || math.IsInf(maxPrice, 0) || maxPrice < 0 {
-		return fmt.Errorf("%w: %s: MaxPrice must be a non-negative, finite number, got %v", ErrInvalidInput, op, maxPrice)
+		return InvalidInput(op, "MaxPrice", "a non-negative, finite number")
 	}
 	return nil
 }

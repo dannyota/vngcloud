@@ -130,7 +130,7 @@ func (c *Client) ResizeServer(ctx context.Context, in *ResizeServerInput) (out *
 		return nil, err
 	}
 	if current.Server.Flavor.FlavorID == in.FlavorID {
-		return nil, fmt.Errorf("%w: %s: server %s already has flavor %s", core.ErrInvalidInput, op, in.ServerID, in.FlavorID)
+		return nil, core.InvalidInput(op, "FlavorID", "a flavor different from the server current flavor")
 	}
 	if !strings.EqualFold(current.Server.Status, serverStatusActive) && !strings.EqualFold(current.Server.Status, serverStatusStopped) {
 		return nil, fmt.Errorf("%w: %s: server %s is %q", ErrUnexpectedStatus, op, in.ServerID, current.Server.Status)

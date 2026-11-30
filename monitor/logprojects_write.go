@@ -147,7 +147,7 @@ func wrapAmbiguousLogProjectOrderErr(op string, err error) error {
 // the same effective hole as NaN. This runs before any request.
 func checkLogProjectMaxPrice(op string, maxPrice float64) error {
 	if math.IsNaN(maxPrice) || math.IsInf(maxPrice, 0) || maxPrice < 0 {
-		return fmt.Errorf("%w: %s: MaxPrice must be a non-negative, finite number, got %v", core.ErrInvalidInput, op, maxPrice)
+		return core.InvalidInput(op, "MaxPrice", "a non-negative, finite number")
 	}
 	return nil
 }
@@ -163,7 +163,7 @@ func (c *Client) refuseIfLogProjectNameExists(ctx context.Context, op, name stri
 		return err
 	}
 	if existing != nil {
-		return fmt.Errorf("%w: %s: a log project named %q already exists", core.ErrInvalidInput, op, name)
+		return core.InvalidInput(op, "Name", "a name not already used by a log project")
 	}
 	return nil
 }

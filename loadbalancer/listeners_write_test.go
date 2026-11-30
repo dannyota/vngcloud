@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -572,7 +573,7 @@ func TestDeleteListenerWriteStatusesPassThrough(t *testing.T) {
 }
 
 func TestCreateListenerRefusesNonHTTPProtocolOnLayer7(t *testing.T) {
-	for _, protocol := range []string{ProtocolTCP, ProtocolUDP} {
+	for _, protocol := range []string{ProtocolTCP, ProtocolUDP, "canary98765"} {
 		t.Run(protocol, func(t *testing.T) {
 			var other atomic.Int32
 			c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -587,7 +588,7 @@ func TestCreateListenerRefusesNonHTTPProtocolOnLayer7(t *testing.T) {
 
 			in := validCreateListenerInput()
 			in.Protocol = protocol
-			if _, err := c.CreateListener(context.Background(), in); !errors.Is(err, vngcloud.ErrInvalidInput) {
+			if _, err := c.CreateListener(context.Background(), in); !errors.Is(err, vngcloud.ErrInvalidInput) || strings.Contains(err.Error(), "canary98765") {
 				t.Fatalf("err = %v, want ErrInvalidInput", err)
 			}
 			if other.Load() != 0 {

@@ -136,7 +136,7 @@ func (c *Client) CreateChannel(ctx context.Context, in *CreateChannelInput) (out
 		return nil, err
 	}
 	if !channelValidTypes[in.Type] {
-		return nil, fmt.Errorf("%w: %s: Type must be Email, Slack, SMS, Telegram, or Webhook, got %q", core.ErrInvalidInput, op, in.Type)
+		return nil, core.InvalidInput(op, "Type", "Email, Slack, SMS, Telegram, or Webhook")
 	}
 	if in.OTP != "" && in.OTPRef == "" {
 		return nil, fmt.Errorf("%w: %s: OTPRef is required when OTP is set", core.ErrInvalidInput, op)
@@ -295,7 +295,7 @@ func (c *Client) UpdateChannel(ctx context.Context, in *UpdateChannelInput) (out
 	// check waits until here; it still runs before validateChannelOTP
 	// below, since Webhook needs no OTP and must never spend one.
 	if ch.Type == ChannelTypeWebhook && (in.OTP != "" || in.OTPRef != "") {
-		return nil, fmt.Errorf("%w: %s: channel %s is Webhook, which takes no OTPRef or OTP", core.ErrInvalidInput, op, in.ChannelID)
+		return nil, core.InvalidInput(op, "OTPRef and OTP", "empty values for a Webhook channel")
 	}
 
 	name := ch.Name

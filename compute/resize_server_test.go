@@ -132,12 +132,14 @@ func TestResizeServerSameFlavorRefused(t *testing.T) {
 		if r.Method != http.MethodGet {
 			t.Fatal("no write expected")
 		}
-		_, _ = w.Write([]byte(serverBodyWithFlavor("ACTIVE", "flavor-2")))
+		_, _ = w.Write([]byte(strings.Replace(serverBodyWithFlavor("ACTIVE", "canary98765"), "server-1", "canary12345", 1)))
 	}))
 
 	in := validResizeServerInput()
-	if _, err := c.ResizeServer(context.Background(), in); !errors.Is(err, vngcloud.ErrInvalidInput) {
-		t.Fatalf("err = %v, want ErrInvalidInput", err)
+	in.ServerID = "canary12345"
+	in.FlavorID = "canary98765"
+	if _, err := c.ResizeServer(context.Background(), in); !errors.Is(err, vngcloud.ErrInvalidInput) || strings.Contains(err.Error(), "canary") {
+		t.Fatalf("err = %v, want non-reflecting ErrInvalidInput", err)
 	}
 }
 

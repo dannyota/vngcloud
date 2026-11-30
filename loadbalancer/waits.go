@@ -401,7 +401,7 @@ func (c *Client) lockLoadBalancer(ctx context.Context, loadBalancerID string) (f
 // before any request, including the quote itself.
 func checkMaxPrice(op string, maxPrice float64) error {
 	if math.IsNaN(maxPrice) || math.IsInf(maxPrice, 0) || maxPrice < 0 {
-		return fmt.Errorf("%w: %s: MaxPrice must be a non-negative, finite number, got %v", core.ErrInvalidInput, op, maxPrice)
+		return core.InvalidInput(op, "MaxPrice", "a non-negative, finite number")
 	}
 	return nil
 }

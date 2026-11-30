@@ -480,15 +480,15 @@ func TestDeleteVirtualIPAddressGuardListedAddressPair(t *testing.T) {
 func TestDeleteVirtualIPAddressGuardPublicType(t *testing.T) {
 	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/vip-1"):
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/canary98765"):
 			_, _ = w.Write([]byte(vipBody("vip1", VirtualIPModeActiveActive, "public-vm", "ACTIVE", nil)))
 		default:
 			t.Fatalf("unexpected request: %s %s (delete must send no DELETE)", r.Method, r.URL.Path)
 		}
 	}))
 
-	_, err := c.DeleteVirtualIPAddress(context.Background(), &DeleteVirtualIPAddressInput{VirtualIPAddressID: "vip-1"})
-	if !errors.Is(err, vngcloud.ErrInvalidInput) {
+	_, err := c.DeleteVirtualIPAddress(context.Background(), &DeleteVirtualIPAddressInput{VirtualIPAddressID: "canary98765"})
+	if !errors.Is(err, vngcloud.ErrInvalidInput) || strings.Contains(err.Error(), "canary98765") {
 		t.Fatalf("err = %v, want ErrInvalidInput", err)
 	}
 }

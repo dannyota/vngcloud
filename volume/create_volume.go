@@ -63,7 +63,7 @@ type createVolumeBody struct {
 // their own set first.
 func checkVolumeShape(op string, in *CreateVolumeInput) error {
 	if in.Size < 0 {
-		return fmt.Errorf("%w: %s: Size must be greater than 0, got %d", core.ErrInvalidInput, op, in.Size)
+		return core.InvalidInput(op, "Size", "greater than 0")
 	}
 	if in.VolumeTypeID != "" {
 		if err := core.CheckPathID(op, "VolumeTypeID", in.VolumeTypeID); err != nil {

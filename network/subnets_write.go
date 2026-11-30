@@ -101,7 +101,7 @@ func (c *Client) CreateSubnet(ctx context.Context, in *CreateSubnetInput) (*Crea
 	if err := core.CheckPathID(op, "VPCID", in.VPCID); err != nil {
 		return nil, err
 	}
-	if err := checkIPv4NoHostBits(op, "CIDR", in.CIDR); err != nil {
+	if err := checkIPv4NoHostBits(op, in.CIDR); err != nil {
 		return nil, err
 	}
 
@@ -204,8 +204,7 @@ func (c *Client) UpdateSubnet(ctx context.Context, in *UpdateSubnetInput) (*Upda
 		return nil, err
 	}
 	if len(current.Subnet.SecondarySubnets) > 0 {
-		return nil, fmt.Errorf("%w: %s: subnet %s has %d secondary subnet(s); rename is refused until the rename body's effect on them is confirmed live",
-			core.ErrInvalidInput, op, in.SubnetID, len(current.Subnet.SecondarySubnets))
+		return nil, fmt.Errorf("%w: %s: subnet has %d secondary subnet(s); rename is refused until the rename body's effect on them is confirmed live", core.ErrInvalidInput, op, len(current.Subnet.SecondarySubnets))
 	}
 
 	projectID, err := c.c.RequireProjectID(ctx)
@@ -305,8 +304,7 @@ func (c *Client) DeleteSubnet(ctx context.Context, in *DeleteSubnetInput) (*Dele
 		return nil, fmt.Errorf("%w: %s: subnet %s is already DELETED", core.ErrNotFound, op, in.SubnetID)
 	}
 	if current.Subnet.NetworkID != "" && current.Subnet.NetworkID != in.VPCID {
-		return nil, fmt.Errorf("%w: %s: subnet %s belongs to VPC %s, not %s",
-			core.ErrInvalidInput, op, in.SubnetID, current.Subnet.NetworkID, in.VPCID)
+		return nil, core.InvalidInput(op, "VPCID", "the VPC containing the subnet")
 	}
 
 	if err := checkSubnetNotInUse(ctx, c, op, in.SubnetID); err != nil {

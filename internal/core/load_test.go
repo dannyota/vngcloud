@@ -301,8 +301,8 @@ func TestLoadConfigPartialCredentialSetFromProfileNamesMissingKeys(t *testing.T)
 	if !errors.Is(err, ErrNoCredentials) {
 		t.Fatalf("err = %v, want ErrNoCredentials", err)
 	}
-	if !strings.Contains(err.Error(), `"default"`) {
-		t.Fatalf("err = %v, want it to name the profile", err)
+	if !strings.Contains(err.Error(), "the selected profile") {
+		t.Fatalf("err = %v, want selected profile context", err)
 	}
 	if !strings.Contains(err.Error(), "root_email") {
 		t.Fatalf("err = %v, want it to name the missing root_email key", err)
@@ -389,8 +389,8 @@ func TestLoadConfigExplicitProfileWithoutCredentialsIsErrNoCredentials(t *testin
 	if !errors.Is(err, ErrInvalidConfig) {
 		t.Fatal("ErrNoCredentials must also match ErrInvalidConfig")
 	}
-	if !strings.Contains(err.Error(), "dev") {
-		t.Fatalf("err = %v, want it to name the profile", err)
+	if strings.Contains(err.Error(), "dev") || !strings.Contains(err.Error(), "the selected profile") {
+		t.Fatalf("err = %v, want selected profile context without its value", err)
 	}
 }
 
@@ -538,8 +538,8 @@ func TestLoadConfigNamedProfileNotFoundAnywhere(t *testing.T) {
 	if !errors.Is(err, ErrInvalidConfig) {
 		t.Fatalf("err = %v, want ErrInvalidConfig", err)
 	}
-	if !strings.Contains(err.Error(), "ghost") {
-		t.Fatalf("err = %v, want it to name the missing profile", err)
+	if strings.Contains(err.Error(), "ghost") || !strings.Contains(err.Error(), "Profile") {
+		t.Fatalf("err = %v, want a Profile error without its value", err)
 	}
 }
 

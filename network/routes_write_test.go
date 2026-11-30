@@ -190,14 +190,14 @@ func TestAddRouteConflictingTargetErrInvalidInput(t *testing.T) {
 		switch r.Method {
 		case http.MethodGet:
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(routeTableJSON("rt-2", "custom", "ACTIVE", []routeEntry{existing})))
+			_, _ = w.Write([]byte(routeTableJSON("canary98765", "custom", "ACTIVE", []routeEntry{existing})))
 		default:
 			t.Fatalf("unexpected method %s: a conflicting add must send no PUT", r.Method)
 		}
 	}))
 
-	_, err := c.AddRoute(context.Background(), &AddRouteInput{RouteTableID: "rt-2", DestinationCIDR: "10.251.200.0/24", Target: "10.251.200.99"})
-	if !errors.Is(err, vngcloud.ErrInvalidInput) {
+	_, err := c.AddRoute(context.Background(), &AddRouteInput{RouteTableID: "canary98765", DestinationCIDR: "10.251.200.0/24", Target: "10.251.200.99"})
+	if !errors.Is(err, vngcloud.ErrInvalidInput) || strings.Contains(err.Error(), "canary98765") || strings.Contains(err.Error(), "10.251.200.0/24") {
 		t.Fatalf("err = %v, want ErrInvalidInput", err)
 	}
 	if !strings.Contains(err.Error(), "10.251.200.10") {
@@ -422,14 +422,14 @@ func TestRemoveRouteMultipleMatchesRefused(t *testing.T) {
 		switch r.Method {
 		case http.MethodGet:
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(routeTableJSON("rt-2", "custom", "ACTIVE", []routeEntry{dup1, dup2})))
+			_, _ = w.Write([]byte(routeTableJSON("canary98765", "custom", "ACTIVE", []routeEntry{dup1, dup2})))
 		default:
 			t.Fatalf("unexpected method %s: an ambiguous remove must send no PUT", r.Method)
 		}
 	}))
 
-	_, err := c.RemoveRoute(context.Background(), &RemoveRouteInput{RouteTableID: "rt-2", DestinationCIDR: "10.251.200.0/24"})
-	if !errors.Is(err, vngcloud.ErrInvalidInput) {
+	_, err := c.RemoveRoute(context.Background(), &RemoveRouteInput{RouteTableID: "canary98765", DestinationCIDR: "10.251.200.0/24"})
+	if !errors.Is(err, vngcloud.ErrInvalidInput) || strings.Contains(err.Error(), "canary98765") || strings.Contains(err.Error(), "10.251.200.0/24") {
 		t.Fatalf("err = %v, want ErrInvalidInput", err)
 	}
 	if !strings.Contains(err.Error(), "2 routes") {

@@ -413,15 +413,13 @@ func buildLogProjectOrderBody(op string, in *CreateLogProjectInput, classes []Lo
 		}
 	}
 	if class == nil || class.Status != LogProjectClassStatusActive || len(class.Retentions) == 0 {
-		return logProjectOrderBody{}, fmt.Errorf("%w: %s class %q is not an orderable class",
-			core.ErrInvalidInput, op, className)
+		return logProjectOrderBody{}, core.InvalidInput(op, "Class", "an orderable class")
 	}
 
 	days := in.RetentionDays
 	if days == 0 {
 		if len(class.Retentions) != 1 {
-			return logProjectOrderBody{}, fmt.Errorf("%w: %s class %q has %d retention options, RetentionDays must name one",
-				core.ErrInvalidInput, op, className, len(class.Retentions))
+			return logProjectOrderBody{}, core.InvalidInput(op, "RetentionDays", "an available retention option")
 		}
 		days = class.Retentions[0].Amount
 	}
@@ -434,8 +432,7 @@ func buildLogProjectOrderBody(op string, in *CreateLogProjectInput, classes []Lo
 		}
 	}
 	if retention == nil {
-		return logProjectOrderBody{}, fmt.Errorf("%w: %s class %q has no %d-day retention option",
-			core.ErrInvalidInput, op, className, days)
+		return logProjectOrderBody{}, core.InvalidInput(op, "RetentionDays", "an available retention option")
 	}
 
 	gb := in.GBPerDay

@@ -137,10 +137,10 @@ func checkServerShape(op string, in *CreateServerInput) error {
 		return err
 	}
 	if in.RootDiskSize < 0 {
-		return fmt.Errorf("%w: %s: RootDiskSize must be greater than 0, got %d", core.ErrInvalidInput, op, in.RootDiskSize)
+		return core.InvalidInput(op, "RootDiskSize", "greater than 0")
 	}
 	if in.DataDiskSize < 0 {
-		return fmt.Errorf("%w: %s: DataDiskSize must not be negative, got %d", core.ErrInvalidInput, op, in.DataDiskSize)
+		return core.InvalidInput(op, "DataDiskSize", "a non-negative number")
 	}
 	if (in.DataDiskSize > 0) != (in.DataDiskTypeID != "") {
 		return fmt.Errorf("%w: %s requires DataDiskSize and DataDiskTypeID together or neither", core.ErrInvalidInput, op)

@@ -102,7 +102,7 @@ func (c *Client) CreateDHCPOptions(ctx context.Context, in *CreateDHCPOptionsInp
 	for _, server := range in.DNSServers {
 		addr, err := netip.ParseAddr(server)
 		if err != nil || !addr.Is4() {
-			return nil, fmt.Errorf("%w: %s: DNSServers must be IPv4 addresses, got %q", core.ErrInvalidInput, op, server)
+			return nil, core.InvalidInput(op, "DNSServers", "IPv4 addresses")
 		}
 	}
 	if isDHCPOptionsSystemSet(in.Name) {

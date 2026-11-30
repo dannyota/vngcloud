@@ -84,7 +84,7 @@ type createLoadBalancerQuoteBody struct {
 // the design's Security section).
 func checkScheme(op, scheme string) error {
 	if scheme != SchemeInternet && scheme != SchemeInternal {
-		return fmt.Errorf("%w: %s: Scheme must be %q or %q, got %q", core.ErrInvalidInput, op, SchemeInternet, SchemeInternal, scheme)
+		return core.InvalidInput(op, "Scheme", "Internet or Internal")
 	}
 	return nil
 }

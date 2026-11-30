@@ -116,12 +116,10 @@ func routesEqual(routes []Route, entries []routeEntry) bool {
 func checkRouteDestinationCIDR(op, cidr string) error {
 	prefix, err := netip.ParsePrefix(cidr)
 	if err != nil {
-		return fmt.Errorf("%w: %s: DestinationCIDR must be a CIDR prefix such as 10.251.200.0/24, got %q",
-			core.ErrInvalidInput, op, cidr)
+		return core.InvalidInput(op, "DestinationCIDR", "a CIDR prefix")
 	}
 	if prefix != prefix.Masked() {
-		return fmt.Errorf("%w: %s: DestinationCIDR must have no host bits set, got %q",
-			core.ErrInvalidInput, op, cidr)
+		return core.InvalidInput(op, "DestinationCIDR", "a CIDR prefix with no host bits set")
 	}
 	return nil
 }
@@ -133,12 +131,10 @@ func checkRouteDestinationCIDR(op, cidr string) error {
 func checkRouteTarget(op, target string) error {
 	addr, err := netip.ParseAddr(target)
 	if err != nil {
-		return fmt.Errorf("%w: %s: Target must be an IP address such as 10.251.200.10, got %q",
-			core.ErrInvalidInput, op, target)
+		return core.InvalidInput(op, "Target", "an IP address")
 	}
 	if addr.Zone() != "" {
-		return fmt.Errorf("%w: %s: Target must not have a zone, got %q",
-			core.ErrInvalidInput, op, target)
+		return core.InvalidInput(op, "Target", "an IP address without a zone")
 	}
 	return nil
 }
@@ -225,8 +221,7 @@ func (c *Client) AddRoute(ctx context.Context, in *AddRouteInput) (out *AddRoute
 		if canonicalTarget(e.Target) == wantTarget {
 			return &AddRouteOutput{RouteTable: *table, Changed: false}, nil
 		}
-		return nil, fmt.Errorf("%w: %s: route table %s already has a route to %s with target %s; remove it first",
-			core.ErrInvalidInput, op, in.RouteTableID, in.DestinationCIDR, e.Target)
+		return nil, fmt.Errorf("%w: %s: route table already has a route with target %s; remove it first", core.ErrInvalidInput, op, e.Target)
 	}
 	entries = append(entries, routeEntry{DestinationCIDRBlock: wantCIDR, Target: wantTarget})
 
@@ -308,8 +303,7 @@ func (c *Client) RemoveRoute(ctx context.Context, in *RemoveRouteInput) (out *Re
 		i := matches[0]
 		entries = append(entries[:i], entries[i+1:]...)
 	default:
-		return nil, fmt.Errorf("%w: %s: route table %s has %d routes to %s; remove is refused rather than guessing which to drop",
-			core.ErrInvalidInput, op, in.RouteTableID, len(matches), in.DestinationCIDR)
+		return nil, fmt.Errorf("%w: %s: route table has %d routes matching DestinationCIDR; remove is refused rather than guessing which to drop", core.ErrInvalidInput, op, len(matches))
 	}
 
 	updated, err := c.putRoutesAndConfirm(ctx, op, in.RouteTableID, entries, table, in.NoWait)

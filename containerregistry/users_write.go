@@ -93,7 +93,7 @@ func (c *Client) CreateUser(ctx context.Context, in *CreateUserInput) (*CreateUs
 		}
 	}
 	if in.DurationDays != nil && *in.DurationDays < 1 {
-		return nil, fmt.Errorf("%w: %s requires DurationDays to be at least 1, got %d", core.ErrInvalidInput, op, *in.DurationDays)
+		return nil, core.InvalidInput(op, "DurationDays", "at least 1")
 	}
 
 	privacy := &registryPrivacy{}

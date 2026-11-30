@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -200,7 +201,7 @@ func TestAddPoolMemberConflictingFieldsRefused(t *testing.T) {
 	}))
 	in := &AddPoolMemberInput{LoadBalancerID: memberTestLBID, PoolID: memberTestPoolID, Address: "10.0.0.1", Port: 80, Weight: 5}
 	_, err := c.AddPoolMember(context.Background(), in)
-	if !errors.Is(err, vngcloud.ErrInvalidInput) {
+	if !errors.Is(err, vngcloud.ErrInvalidInput) || strings.Contains(err.Error(), in.Address) {
 		t.Fatalf("err = %v, want ErrInvalidInput", err)
 	}
 }

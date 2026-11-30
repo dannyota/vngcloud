@@ -330,7 +330,7 @@ func checkLogAlarmQueryFilterPairing(op, queryString string, filter json.RawMess
 // runs on MaxPrice before ordering.
 func checkLogAlarmThresholdValue(op string, value float64) error {
 	if math.IsNaN(value) || math.IsInf(value, 0) {
-		return fmt.Errorf("%w: %s: ThresholdValue must be a finite number, got %v", core.ErrInvalidInput, op, value)
+		return core.InvalidInput(op, "ThresholdValue", "a finite number")
 	}
 	return nil
 }
@@ -341,13 +341,13 @@ func checkLogAlarmThresholdValue(op string, value float64) error {
 // read), or a read missing a create-body field. Sending the PUT anyway
 // would replace those fields with the wire's own zero values instead of
 // leaving them alone.
-func checkLogAlarmUpdatable(op, alarmID string, current *Alarm) error {
+func checkLogAlarmUpdatable(op, _ string, current *Alarm) error {
 	if current.Log == nil {
-		return fmt.Errorf("%w: %s: alarm %s's read carries no log alarm detail to update from", core.ErrInvalidInput, op, alarmID)
+		return core.InvalidInput(op, "AlarmID", "an alarm whose read includes log alarm detail")
 	}
 	d := current.Log
 	if current.Name == "" || current.Severity == "" || d.ID == "" || d.LogProjectID == "" || d.LogProjectName == "" || d.ThresholdType == "" || d.Condition == "" || d.TimeFrame == 0 {
-		return fmt.Errorf("%w: %s: alarm %s's read is missing a field the create body always sends; refusing a full-replace update", core.ErrInvalidInput, op, alarmID)
+		return core.InvalidInput(op, "AlarmID", "an alarm whose read includes the fields needed for an update")
 	}
 	return nil
 }
@@ -395,7 +395,7 @@ func (c *Client) refuseIfLogAlarmNameExists(ctx context.Context, op, name string
 		return err
 	}
 	if existing != nil {
-		return fmt.Errorf("%w: %s: a log alarm named %q already exists", core.ErrInvalidInput, op, name)
+		return core.InvalidInput(op, "Name", "a name not already used by a log alarm")
 	}
 	return nil
 }

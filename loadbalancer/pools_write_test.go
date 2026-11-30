@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -739,7 +740,7 @@ func TestCreatePool5xxWithBusyTextNoResend(t *testing.T) {
 }
 
 func TestCreatePoolRefusesNonHTTPProtocolOnLayer7(t *testing.T) {
-	for _, protocol := range []string{PoolProtocolTCP, PoolProtocolUDP, PoolProtocolPROXY} {
+	for _, protocol := range []string{PoolProtocolTCP, PoolProtocolUDP, PoolProtocolPROXY, "canary98765"} {
 		t.Run(protocol, func(t *testing.T) {
 			var posts atomic.Int32
 			c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -756,7 +757,7 @@ func TestCreatePoolRefusesNonHTTPProtocolOnLayer7(t *testing.T) {
 			in := validCreatePoolInput()
 			in.Protocol = protocol
 			in.HealthCheckProtocol = HealthCheckProtocolTCP
-			if _, err := c.CreatePool(context.Background(), in); !errors.Is(err, vngcloud.ErrInvalidInput) {
+			if _, err := c.CreatePool(context.Background(), in); !errors.Is(err, vngcloud.ErrInvalidInput) || strings.Contains(err.Error(), "canary98765") {
 				t.Fatalf("err = %v, want ErrInvalidInput", err)
 			}
 			if posts.Load() != 0 {

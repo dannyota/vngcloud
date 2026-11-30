@@ -304,16 +304,16 @@ func TestAddNetworkACLRuleConflictingFieldsErrInvalidInput(t *testing.T) {
 		switch r.Method {
 		case http.MethodGet:
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(aclJSON("ACTIVE", false, []aclRuleEntry{existing}, nil)))
+			_, _ = w.Write([]byte(strings.ReplaceAll(aclJSON("ACTIVE", false, []aclRuleEntry{existing}, nil), "acl-1", "canary98765")))
 		default:
 			t.Fatalf("unexpected method %s: a conflicting add must send no PUT", r.Method)
 		}
 	}))
 
 	_, err := c.AddNetworkACLRule(context.Background(), &AddNetworkACLRuleInput{
-		NetworkACLID: "acl-1", Direction: "inbound", Priority: 100, Protocol: "UDP", CIDR: "203.0.113.0/24", Action: "pass", PortRangeMin: 443,
+		NetworkACLID: "canary98765", Direction: "inbound", Priority: 100, Protocol: "UDP", CIDR: "203.0.113.0/24", Action: "pass", PortRangeMin: 443,
 	})
-	if !errors.Is(err, vngcloud.ErrInvalidInput) {
+	if !errors.Is(err, vngcloud.ErrInvalidInput) || strings.Contains(err.Error(), "canary98765") {
 		t.Fatalf("err = %v, want ErrInvalidInput", err)
 	}
 }

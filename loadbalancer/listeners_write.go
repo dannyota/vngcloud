@@ -36,10 +36,10 @@ const (
 func checkAllowedCIDR(op, cidr string) error {
 	prefix, err := netip.ParsePrefix(cidr)
 	if err != nil || !prefix.Addr().Is4() {
-		return fmt.Errorf("%w: %s: AllowedCIDRs entry must be an IPv4 CIDR prefix such as 10.0.0.0/24, got %q", core.ErrInvalidInput, op, cidr)
+		return core.InvalidInput(op, "AllowedCIDRs", "IPv4 CIDR prefixes")
 	}
 	if prefix != prefix.Masked() {
-		return fmt.Errorf("%w: %s: AllowedCIDRs entry must have no host bits set; got %q, want %q", core.ErrInvalidInput, op, cidr, prefix.Masked())
+		return core.InvalidInput(op, "AllowedCIDRs", "IPv4 CIDR prefixes without host bits")
 	}
 	return nil
 }
@@ -70,8 +70,7 @@ func checkListenerCertificateFields(op, protocol string, certificateIDs []string
 		return nil
 	}
 	if len(certificateIDs) > 0 || defaultCertificateID != "" || clientCertificateID != "" {
-		return fmt.Errorf("%w: %s: CertificateIDs, DefaultCertificateID, and ClientCertificateID are only valid when Protocol is %s, got %q",
-			core.ErrInvalidInput, op, ProtocolHTTPS, protocol)
+		return core.InvalidInput(op, "Protocol", "HTTPS when certificate fields are set")
 	}
 	return nil
 }
@@ -246,8 +245,7 @@ func (c *Client) CreateListener(ctx context.Context, in *CreateListenerInput) (*
 	}
 	// A Layer 7 load balancer refuses every listener protocol but HTTP and HTTPS.
 	if lb.Type == TypeLayer7 && in.Protocol != ProtocolHTTP && in.Protocol != ProtocolHTTPS {
-		return nil, fmt.Errorf("%w: %s: a %s load balancer accepts only %s and %s listeners, got %q",
-			core.ErrInvalidInput, op, TypeLayer7, ProtocolHTTP, ProtocolHTTPS, in.Protocol)
+		return nil, core.InvalidInput(op, "Protocol", "HTTP or HTTPS for a Layer 7 load balancer")
 	}
 
 	body := createListenerBody{

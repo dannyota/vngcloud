@@ -103,18 +103,16 @@ func (d vpcWriteData) toVPC() VPC {
 // set beyond its prefix length (10.20.1.0/16 is refused; 10.20.0.0/16 is
 // not). The exact prefix length and which blocks are private stay on the
 // server, per the design's rule that the SDK checks only input shape.
-func checkIPv4NoHostBits(op, field, value string) error {
+func checkIPv4NoHostBits(op, value string) error {
 	prefix, err := netip.ParsePrefix(value)
 	if err != nil {
-		return fmt.Errorf("%w: %s: %s must be an IPv4 CIDR prefix such as 10.20.0.0/24, got %q",
-			core.ErrInvalidInput, op, field, value)
+		return core.InvalidInput(op, "CIDR", "an IPv4 CIDR prefix")
 	}
 	if !prefix.Addr().Is4() {
-		return fmt.Errorf("%w: %s: %s must be IPv4, got %q", core.ErrInvalidInput, op, field, value)
+		return core.InvalidInput(op, "CIDR", "an IPv4 CIDR prefix")
 	}
 	if prefix != prefix.Masked() {
-		return fmt.Errorf("%w: %s: %s must have no host bits set; got %q, want %q",
-			core.ErrInvalidInput, op, field, value, prefix.Masked())
+		return core.InvalidInput(op, "CIDR", "an IPv4 CIDR prefix with no host bits set")
 	}
 	return nil
 }
@@ -182,7 +180,7 @@ func (c *Client) CreateVPC(ctx context.Context, in *CreateVPCInput) (*CreateVPCO
 	if err := core.CheckRequired(op, in); err != nil {
 		return nil, err
 	}
-	if err := checkIPv4NoHostBits(op, "CIDR", in.CIDR); err != nil {
+	if err := checkIPv4NoHostBits(op, in.CIDR); err != nil {
 		return nil, err
 	}
 

@@ -350,11 +350,11 @@ func TestUpdateSubnetRefusesWithSecondarySubnets(t *testing.T) {
 			t.Fatal("no write expected")
 		}
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"uuid":"subnet-1","name":"old","networkUuid":"vpc-1","cidr":"10.20.0.0/24","status":"ACTIVE","secondarySubnets":[{"uuid":"sub-2","name":"secondary","cidr":"10.20.1.0/28"}]}`))
+		_, _ = w.Write([]byte(`{"uuid":"canary98765","name":"old","networkUuid":"vpc-1","cidr":"10.20.0.0/24","status":"ACTIVE","secondarySubnets":[{"uuid":"sub-2","name":"secondary","cidr":"10.20.1.0/28"}]}`))
 	}))
 
-	_, err := c.UpdateSubnet(context.Background(), &UpdateSubnetInput{VPCID: "vpc-1", SubnetID: "subnet-1", Name: "renamed"})
-	if !errors.Is(err, vngcloud.ErrInvalidInput) {
+	_, err := c.UpdateSubnet(context.Background(), &UpdateSubnetInput{VPCID: "vpc-1", SubnetID: "canary98765", Name: "renamed"})
+	if !errors.Is(err, vngcloud.ErrInvalidInput) || strings.Contains(err.Error(), "canary98765") {
 		t.Fatalf("err = %v, want ErrInvalidInput", err)
 	}
 }
@@ -423,11 +423,11 @@ func TestDeleteSubnetRefusesVPCMismatch(t *testing.T) {
 			t.Fatal("no write expected: a subnet in another VPC must send no DELETE")
 		}
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"uuid":"subnet-1","networkUuid":"vpc-2","status":"ACTIVE"}`))
+		_, _ = w.Write([]byte(`{"uuid":"canary98765","networkUuid":"vpc-2","status":"ACTIVE"}`))
 	}))
 
-	_, err := c.DeleteSubnet(context.Background(), &DeleteSubnetInput{VPCID: "vpc-1", SubnetID: "subnet-1"})
-	if !errors.Is(err, vngcloud.ErrInvalidInput) {
+	_, err := c.DeleteSubnet(context.Background(), &DeleteSubnetInput{VPCID: "vpc-1", SubnetID: "canary98765"})
+	if !errors.Is(err, vngcloud.ErrInvalidInput) || strings.Contains(err.Error(), "canary98765") {
 		t.Fatalf("err = %v, want ErrInvalidInput", err)
 	}
 }

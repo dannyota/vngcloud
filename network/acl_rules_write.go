@@ -30,8 +30,7 @@ const (
 // too-large value.
 func checkACLRulePriority(op string, priority int) error {
 	if priority < 1 || priority > aclMaxUserPriority {
-		return fmt.Errorf("%w: %s: Priority must be %d to %d, got %d",
-			core.ErrInvalidInput, op, 1, aclMaxUserPriority, priority)
+		return core.InvalidInput(op, "Priority", "1 to 1999")
 	}
 	return nil
 }
@@ -67,8 +66,7 @@ func checkACLRuleProtocol(op, protocol string) (string, error) {
 	if spelling, ok := aclProtocolSpellings[strings.ToUpper(protocol)]; ok {
 		return spelling, nil
 	}
-	return "", fmt.Errorf("%w: %s: Protocol must be one of ANY, tcp, udp, icmp (case-insensitive), got %q",
-		core.ErrInvalidInput, op, protocol)
+	return "", core.InvalidInput(op, "Protocol", "ANY, tcp, udp, or icmp (case-insensitive)")
 }
 
 // checkACLRuleCIDR checks cidr per AddNetworkACLRule's doc comment, before
@@ -76,12 +74,10 @@ func checkACLRuleProtocol(op, protocol string) (string, error) {
 func checkACLRuleCIDR(op, cidr string) error {
 	prefix, err := netip.ParsePrefix(cidr)
 	if err != nil {
-		return fmt.Errorf("%w: %s: CIDR must be a CIDR prefix such as 203.0.113.0/24, got %q",
-			core.ErrInvalidInput, op, cidr)
+		return core.InvalidInput(op, "CIDR", "a CIDR prefix")
 	}
 	if prefix != prefix.Masked() {
-		return fmt.Errorf("%w: %s: CIDR must have no host bits set, got %q",
-			core.ErrInvalidInput, op, cidr)
+		return core.InvalidInput(op, "CIDR", "a CIDR prefix with no host bits set")
 	}
 	return nil
 }
@@ -106,27 +102,25 @@ func checkACLRuleCIDR(op, cidr string) error {
 // otherwise (a range sends "53-54", every port "0-65535").
 func checkACLRulePorts(op, protocol string, portMin, portMax int) (string, error) {
 	if portMin < 0 || portMin > 65535 {
-		return "", fmt.Errorf("%w: %s: PortRangeMin must be 0 to 65535, got %d", core.ErrInvalidInput, op, portMin)
+		return "", core.InvalidInput(op, "PortRangeMin", "0 to 65535")
 	}
 	if portMax < 0 || portMax > 65535 {
-		return "", fmt.Errorf("%w: %s: PortRangeMax must be 0 to 65535, got %d", core.ErrInvalidInput, op, portMax)
+		return "", core.InvalidInput(op, "PortRangeMax", "0 to 65535")
 	}
 	if portMax == 0 {
 		portMax = portMin
 	}
 	if portMin > portMax {
-		return "", fmt.Errorf("%w: %s: PortRangeMin %d is above PortRangeMax %d", core.ErrInvalidInput, op, portMin, portMax)
+		return "", core.InvalidInput(op, "PortRangeMin", "at most PortRangeMax")
 	}
 	switch protocol {
 	case aclProtocolAny:
 		if portMin != 0 || portMax != 65535 {
-			return "", fmt.Errorf("%w: %s: protocol ANY requires PortRangeMin 0 and PortRangeMax 65535, got %d-%d",
-				core.ErrInvalidInput, op, portMin, portMax)
+			return "", core.InvalidInput(op, "PortRangeMin and PortRangeMax", "0 and 65535 for protocol ANY")
 		}
 	case aclProtocolICMP:
 		if portMin != 0 || (portMax != 65535 && portMax != 0) {
-			return "", fmt.Errorf("%w: %s: protocol icmp requires PortRangeMin 0 and PortRangeMax 65535, or both 0, got %d-%d",
-				core.ErrInvalidInput, op, portMin, portMax)
+			return "", core.InvalidInput(op, "PortRangeMin and PortRangeMax", "0 and 65535, or both 0, for protocol icmp")
 		}
 	case aclProtocolTCP, aclProtocolUDP:
 		if portMin == 0 && portMax == 0 {
@@ -369,8 +363,7 @@ func (c *Client) AddNetworkACLRule(ctx context.Context, in *AddNetworkACLRuleInp
 		if e.Protocol == protocol && e.Port == port && canonicalCIDR(e.Source) == wantCIDR && strings.EqualFold(e.Action, in.Action) {
 			return &AddNetworkACLRuleOutput{ACL: *acl, Changed: false}, nil
 		}
-		return nil, fmt.Errorf("%w: %s: network ACL %s already has a %s rule at priority %d with different fields; remove it first",
-			core.ErrInvalidInput, op, in.NetworkACLID, in.Direction, in.Priority)
+		return nil, core.InvalidInput(op, "Priority and Direction", "a pair without a conflicting rule; remove the existing rule first")
 	}
 	entries = append(entries, aclRuleEntry{
 		Type: in.Direction, SeqNumber: in.Priority, Protocol: protocol,
@@ -443,7 +436,7 @@ func (c *Client) RemoveNetworkACLRule(ctx context.Context, in *RemoveNetworkACLR
 		return nil, err
 	}
 	if in.Priority < 0 {
-		return nil, fmt.Errorf("%w: %s: Priority must not be negative, got %d", core.ErrInvalidInput, op, in.Priority)
+		return nil, core.InvalidInput(op, "Priority", "a non-negative number")
 	}
 
 	acl, err := c.waitACLPreWriteActive(ctx, op, in.NetworkACLID)

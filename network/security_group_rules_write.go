@@ -167,14 +167,12 @@ func (c *Client) CreateSecurityGroupRule(ctx context.Context, in *CreateSecurity
 // defaulted to PortRangeMin when in.PortRangeMax is 0.
 func checkSecurityGroupRuleShape(op string, in *CreateSecurityGroupRuleInput) (etherType string, portMax int, err error) {
 	if in.Direction != "ingress" && in.Direction != "egress" {
-		return "", 0, fmt.Errorf("%w: %s: Direction must be exactly \"ingress\" or \"egress\", got %q",
-			core.ErrInvalidInput, op, in.Direction)
+		return "", 0, core.InvalidInput(op, "Direction", "ingress or egress")
 	}
 
 	prefix, err := netip.ParsePrefix(in.RemoteIPPrefix)
 	if err != nil {
-		return "", 0, fmt.Errorf("%w: %s: RemoteIPPrefix must be a CIDR prefix such as 203.0.113.0/24 or 2001:db8::/32, got %q",
-			core.ErrInvalidInput, op, in.RemoteIPPrefix)
+		return "", 0, core.InvalidInput(op, "RemoteIPPrefix", "a CIDR prefix")
 	}
 	family := "IPv4"
 	if prefix.Addr().Is6() {
@@ -185,30 +183,28 @@ func checkSecurityGroupRuleShape(op string, in *CreateSecurityGroupRuleInput) (e
 	case etherType == "":
 		etherType = family
 	case etherType != family:
-		return "", 0, fmt.Errorf("%w: %s: EtherType %q does not match RemoteIPPrefix %s's family %s",
-			core.ErrInvalidInput, op, in.EtherType, in.RemoteIPPrefix, family)
+		return "", 0, core.InvalidInput(op, "EtherType", "the RemoteIPPrefix address family")
 	}
 
 	if in.PortRangeMin < 0 || in.PortRangeMin > 65535 {
-		return "", 0, fmt.Errorf("%w: %s: PortRangeMin must be 0 to 65535, got %d", core.ErrInvalidInput, op, in.PortRangeMin)
+		return "", 0, core.InvalidInput(op, "PortRangeMin", "0 to 65535")
 	}
 	if in.PortRangeMax < 0 || in.PortRangeMax > 65535 {
-		return "", 0, fmt.Errorf("%w: %s: PortRangeMax must be 0 to 65535, got %d", core.ErrInvalidInput, op, in.PortRangeMax)
+		return "", 0, core.InvalidInput(op, "PortRangeMax", "0 to 65535")
 	}
 	portMax = in.PortRangeMax
 	if portMax == 0 {
 		portMax = in.PortRangeMin
 	}
 	if in.PortRangeMin > portMax {
-		return "", 0, fmt.Errorf("%w: %s: PortRangeMin %d is above PortRangeMax %d", core.ErrInvalidInput, op, in.PortRangeMin, portMax)
+		return "", 0, core.InvalidInput(op, "PortRangeMin", "at most PortRangeMax")
 	}
 	if isICMP(in.Protocol) && (in.PortRangeMin != 0 || in.PortRangeMax != 0) {
 		return "", 0, fmt.Errorf("%w: %s: Protocol icmp takes no port range; leave PortRangeMin and PortRangeMax at 0, an icmp rule covers all ICMP types and codes",
 			core.ErrInvalidInput, op)
 	}
 	if isTCPOrUDP(in.Protocol) && in.PortRangeMin < 1 {
-		return "", 0, fmt.Errorf("%w: %s: Protocol %s requires PortRangeMin at least 1; write \"all ports\" as PortRangeMin 1, PortRangeMax 65535",
-			core.ErrInvalidInput, op, in.Protocol)
+		return "", 0, core.InvalidInput(op, "PortRangeMin", "at least 1 for TCP or UDP")
 	}
 	return etherType, portMax, nil
 }

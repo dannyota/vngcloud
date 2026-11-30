@@ -89,8 +89,7 @@ func (d virtualIPWriteData) toVirtualIPAddress() VirtualIPAddress {
 func checkIPv4Address(op, field, value string) error {
 	addr, err := netip.ParseAddr(value)
 	if err != nil || !addr.Is4() {
-		return fmt.Errorf("%w: %s: %s must be an IPv4 address such as 10.20.0.10, got %q",
-			core.ErrInvalidInput, op, field, value)
+		return core.InvalidInput(op, field, "an IPv4 address")
 	}
 	return nil
 }
@@ -393,8 +392,7 @@ func (c *Client) DeleteVirtualIPAddress(ctx context.Context, in *DeleteVirtualIP
 		return nil, err
 	}
 	if !isPrivateVirtualIPType(current.VirtualIPAddress.Type) {
-		return nil, fmt.Errorf("%w: %s: virtual IP %s has type %q, not a private virtual IP; it must be deleted through the public virtual IP call instead",
-			core.ErrInvalidInput, op, in.VirtualIPAddressID, current.VirtualIPAddress.Type)
+		return nil, fmt.Errorf("%w: %s: virtual IP has type %q, not a private virtual IP; it must be deleted through the public virtual IP call instead", core.ErrInvalidInput, op, current.VirtualIPAddress.Type)
 	}
 	if len(current.VirtualIPAddress.AddressPairIPs) > 0 {
 		return nil, fmt.Errorf("%w: %s: virtual IP %s has %d address pair(s) attached",
