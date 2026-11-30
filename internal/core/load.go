@@ -159,7 +159,7 @@ func loadCredentialsFile(src fileSource) (ini.File, error) {
 
 // loadIniFile opens and parses src, applying the shared file-safety rules.
 // A missing default path is not an error; anything else wrong with the path
-// is wrapped in sentinelErr and names only the path, never its content.
+// is wrapped in sentinelErr and names only the source, never its path or content.
 // When checkMode is set (the credentials file), an open file that group or
 // others can read is refused before it is parsed.
 //
@@ -177,32 +177,36 @@ func loadIniFile(src fileSource, sentinelErr error, checkMode bool) (ini.File, e
 		return ini.File{}, nil
 	}
 
+	source := "config file"
+	if checkMode {
+		source = "credentials file"
+	}
 	f, err := openConfigFile(src.path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) && !src.explicit {
 			return ini.File{}, nil
 		}
-		return nil, fmt.Errorf("%w: %s cannot be read", sentinelErr, src.path)
+		return nil, fmt.Errorf("%w: %s cannot be read", sentinelErr, source)
 	}
 	defer func() { _ = f.Close() }()
 
 	info, err := f.Stat()
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s cannot be read", sentinelErr, src.path)
+		return nil, fmt.Errorf("%w: %s cannot be read", sentinelErr, source)
 	}
 	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%w: %s is not a regular file", sentinelErr, src.path)
+		return nil, fmt.Errorf("%w: %s is not a regular file", sentinelErr, source)
 	}
 
 	if checkMode && runtime.GOOS != "windows" {
 		if info.Mode().Perm()&0o077 != 0 {
-			return nil, fmt.Errorf("%w: %s is accessible by group or others; chmod 600", sentinelErr, src.path)
+			return nil, fmt.Errorf("%w: %s is accessible by group or others; chmod 600", sentinelErr, source)
 		}
 	}
 
-	parsed, err := ini.Parse(src.path, f)
+	parsed, err := ini.Parse(source, f)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", sentinelErr, err)
+		return nil, fmt.Errorf("%w: %s", sentinelErr, strings.ReplaceAll(err.Error(), src.path, source))
 	}
 	return parsed, nil
 }

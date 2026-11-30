@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"danny.vn/vngcloud/internal/ini"
 )
 
 var allVNGCloudEnvVars = []string{
@@ -624,8 +626,8 @@ func TestLoadConfigMalformedFileErrorsWithNameAndLineNoValue(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected an error for a malformed credentials file")
 	}
-	if !strings.Contains(err.Error(), credPath) {
-		t.Fatalf("err = %v, want it to name the file", err)
+	if strings.Contains(err.Error(), credPath) || !strings.Contains(err.Error(), "credentials file") {
+		t.Fatalf("err = %v, want only the source name", err)
 	}
 	if !strings.Contains(err.Error(), ":3:") {
 		t.Fatalf("err = %v, want it to name line 3", err)
@@ -712,5 +714,38 @@ func TestLoadConfigTOTPSecretFromProfileFile(t *testing.T) {
 	// secret as part of a complete IAM User credential set.
 	if _, err := LoadConfig(context.Background()); err != nil {
 		t.Fatalf("LoadConfig() error = %v", err)
+	}
+}
+
+func TestLoadINIErrorsHidePath(t *testing.T) {
+	const canary = "distinctiveSecretCanary"
+	for _, tc := range []struct {
+		name     string
+		load     func(fileSource) (ini.File, error)
+		sentinel error
+	}{
+		{"config file", loadConfigFile, ErrInvalidConfig},
+		{"credentials file", loadCredentialsFile, ErrCredentialsFile},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), canary)
+			for _, exists := range []bool{false, true} {
+				if exists {
+					writeFile(t, path, "[default]\ninvalid\n", 0o600)
+				}
+				_, err := tc.load(fileSource{path: path, explicit: true})
+				if !errors.Is(err, tc.sentinel) {
+					t.Fatalf("error = %v", err)
+				}
+				for e := err; e != nil; e = errors.Unwrap(e) {
+					if strings.Contains(e.Error(), canary) {
+						t.Fatalf("path leaked: %v", e)
+					}
+				}
+				if !strings.Contains(err.Error(), tc.name) || (exists && (!strings.Contains(err.Error(), ":2:") || !strings.Contains(err.Error(), "line has no"))) {
+					t.Fatalf("error = %v", err)
+				}
+			}
+		})
 	}
 }

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"io"
 	"strings"
 
@@ -101,6 +102,15 @@ func newRootCmd(stdin io.Reader, stdout, stderr io.Writer) *cobra.Command {
 // flagErrorFunc turns cobra's own flag-parsing errors into usageError, so
 // they classify and exit exactly like every other usage mistake.
 func flagErrorFunc(cmd *cobra.Command, err error) error {
+	var required *pflag.ValueRequiredError
+	if errors.As(err, &required) {
+		return newUsageError("%s: --%s requires a value", cmd.CommandPath(), required.GetFlag().Name)
+	}
+	var invalid *pflag.InvalidValueError
+	if errors.As(err, &invalid) {
+		flag := invalid.GetFlag()
+		return newUsageError("%s: --%s must be a valid %s", cmd.CommandPath(), flag.Name, flag.Value.Type())
+	}
 	message := err.Error()
 	if name, ok := strings.CutPrefix(message, "unknown flag: "); ok {
 		name, _, _ = strings.Cut(name, "=")

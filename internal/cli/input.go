@@ -39,6 +39,10 @@ func applyCLIInputJSON(raw string, target any, presence ...map[string]bool) erro
 	}
 
 	if err := jsonresponse.ValidateStrict(data, target); err != nil {
+		var syntax *json.SyntaxError
+		if errors.As(err, &syntax) {
+			return newUsageError("--cli-input-json: invalid JSON at byte %d", syntax.Offset)
+		}
 		return newUsageError("--cli-input-json: %s", err)
 	}
 

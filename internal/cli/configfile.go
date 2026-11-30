@@ -198,6 +198,12 @@ func writeAtomic(ctx context.Context, target writeTarget, content []byte, before
 	if guardErr != nil {
 		return guardErr
 	}
+	if errors.Is(err, context.Canceled) {
+		return context.Canceled
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return context.DeadlineExceeded
+	}
 	if err != nil {
 		return fmt.Errorf("%w: cannot write config file", vngcloud.ErrInvalidConfig)
 	}
@@ -406,7 +412,7 @@ func safeConfigLockError(err error) error {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return context.DeadlineExceeded
 	}
-	return fmt.Errorf("%w: cannot lock config file", vngcloud.ErrInvalidConfig)
+	return errors.New("cannot lock config file")
 }
 
 func applyConfigureValues(ctx context.Context, flags *globalFlags, values map[string]string) error {

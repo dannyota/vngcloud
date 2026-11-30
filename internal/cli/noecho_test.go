@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"danny.vn/vngcloud"
+	"time"
 )
 
 func TestInvalidArgumentsDoNotEchoValues(t *testing.T) {
@@ -116,10 +116,109 @@ func TestTokenCacheErrorDoesNotEchoHome(t *testing.T) {
 func TestConfigLockErrorDoesNotEchoPath(t *testing.T) {
 	const canary = "distinctiveSecretCanary"
 	err := safeConfigLockError(&os.PathError{Op: "stat", Path: canary, Err: os.ErrPermission})
-	if !errors.Is(err, vngcloud.ErrInvalidConfig) || strings.Contains(err.Error(), canary) {
+	if exitCode(err) != 1 || strings.Contains(err.Error(), canary) {
 		t.Fatalf("error = %v", err)
 	}
 	if !errors.Is(safeConfigLockError(context.Canceled), context.Canceled) {
 		t.Fatal("lost cancellation")
+	}
+}
+
+func TestNoEchoFollowup(t *testing.T) {
+	withCleanEnv(t)
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		want   string
+		absent string
+	}{
+		{"json syntax", []string{"portal", "get-user-info", "--cli-input-json", "@"}, "byte 1", "@"},
+		{"missing flag", []string{"--output"}, "--output", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out, stderr strings.Builder
+			code := Main(context.Background(), tc.args, strings.NewReader(""), &out, &stderr)
+			if code != 2 || !strings.Contains(stderr.String(), tc.want) || (tc.absent != "" && strings.Contains(stderr.String(), tc.absent)) {
+				t.Fatalf("exit=%d stderr=%s", code, stderr.String())
+			}
+		})
+	}
+}
+
+func TestCompletionProcessNoEcho(t *testing.T) {
+	if os.Getenv("NOECHO_COMPLETION_CHILD") == "1" {
+		os.Exit(Main(context.Background(), os.Args[3:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	for _, name := range []string{"__complete", "__completeNoDesc"} {
+		t.Run(name, func(t *testing.T) {
+			cmd := exec.CommandContext(context.Background(), os.Args[0], "-test.run=^TestCompletionProcessNoEcho$", "--", name, "--yes=distinctiveSecretCanary", "") //nolint:gosec // The executable and arguments are controlled by this test.
+			cmd.Env = append(os.Environ(), "NOECHO_COMPLETION_CHILD=1")
+			var stderr strings.Builder
+			cmd.Stderr = &stderr
+			err := cmd.Run()
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 2 || strings.Contains(stderr.String(), "distinctiveSecretCanary") {
+				t.Fatalf("stderr=%s", stderr.String())
+			}
+		})
+	}
+}
+
+func TestDocumentLimitReported(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "policy.json")
+	if err := os.WriteFile(path, []byte(strings.Repeat(" ", maxPolicyDocumentFileSize+1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := readPolicyDocumentFile(path)
+	if err == nil || !strings.Contains(err.Error(), "65536") {
+		t.Fatalf("error=%v", err)
+	}
+}
+
+func TestLockFailureKeepsExitCode(t *testing.T) {
+	withCleanEnv(t)
+	path := filepath.Join(t.TempDir(), "distinctiveSecretCanary")
+	t.Setenv(envConfigFileVar, path)
+	if err := os.Mkdir(path+".lock", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var out, stderr strings.Builder
+	code := Main(context.Background(), []string{"configure", "set", "region", "hcm-3"}, strings.NewReader(""), &out, &stderr)
+	if code != 1 || strings.Contains(stderr.String(), "distinctiveSecretCanary") {
+		t.Fatalf("exit=%d stderr=%s", code, stderr.String())
+	}
+}
+
+func TestCanceledRenameKeepsCLIExit(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ctx  func() context.Context
+		want error
+	}{
+		{"canceled", func() context.Context { c, cancel := context.WithCancel(context.Background()); cancel(); return c }, context.Canceled},
+		{"deadline", func() context.Context {
+			c, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+			defer cancel()
+			return c
+		}, context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			err := writeAtomic(tc.ctx(), writeTarget{dir: dir, renamePath: filepath.Join(dir, "config")}, []byte("data"), func() error { return nil })
+			var stderr strings.Builder
+			printError(&stderr, err)
+			if !errors.Is(err, tc.want) || exitCode(err) != 1 || !strings.Contains(stderr.String(), "RequestFailed") {
+				t.Fatalf("err=%v exit=%d stderr=%s", err, exitCode(err), stderr.String())
+			}
+		})
+	}
+}
+
+func TestCompletionNameAsValueIsNotCommand(t *testing.T) {
+	withCleanEnv(t)
+	var out, stderr strings.Builder
+	code := Main(context.Background(), []string{"configure", "set", "region", "__complete"}, strings.NewReader(""), &out, &stderr)
+	if code != 2 || !strings.Contains(stderr.String(), "region must") {
+		t.Fatalf("exit=%d stderr=%s", code, stderr.String())
 	}
 }

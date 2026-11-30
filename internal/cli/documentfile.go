@@ -62,9 +62,13 @@ func readPolicyDocumentFile(path string) ([]iam.Statement, error) {
 		return nil, newUsageError("--%s must name a regular file", policyDocumentFlagName)
 	}
 
-	data, err := readAllLimited(f, maxPolicyDocumentFileSize)
+	data, err := io.ReadAll(io.LimitReader(f, maxPolicyDocumentFileSize+1))
 	if err != nil {
 		return nil, newUsageError("--%s must name a readable file containing a valid policy JSON document", policyDocumentFlagName)
+	}
+
+	if len(data) > maxPolicyDocumentFileSize {
+		return nil, newUsageError("--%s file exceeds %d bytes", policyDocumentFlagName, maxPolicyDocumentFileSize)
 	}
 
 	var doc policyDocument

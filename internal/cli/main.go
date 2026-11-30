@@ -25,6 +25,14 @@ func Main(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io
 	state := new(syntheticCLIOutcome)
 	ctx = context.WithValue(ctx, syntheticOutcomeContextKey{}, state)
 	root := newRootCmd(stdin, stdout, stderr)
+	completion := &cobra.Command{Use: cobra.ShellCompRequestCmd, Aliases: []string{cobra.ShellCompNoDescRequestCmd}, Hidden: true}
+	root.AddCommand(completion)
+	cmd, _, _ := root.Find(args)
+	root.RemoveCommand(completion)
+	if cmd == completion {
+		printError(stderr, newUsageError("shell completion is unavailable"))
+		return 2
+	}
 	root.SetArgs(args)
 	cmd, err := root.ExecuteContextC(ctx)
 	if op := syntheticCommandOperation(cmd); op != "" && err != nil {
