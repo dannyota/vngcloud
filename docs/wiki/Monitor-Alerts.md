@@ -277,7 +277,8 @@ log.Printf("%.0f VND/month", quote.OptimumPrice)
 `RetentionDays` 0 picks the class's only retention option; a class with more
 than one, such as Pro, needs it named. `GBPerDay` 0 sends the chosen
 option's minimum size. A class or retention the live class list does not
-have returns `vngcloud.ErrInvalidInput` before any pricing request.
+have, or a `GBPerDay` x `RetentionDays` that overflows `int`, returns
+`vngcloud.ErrInvalidInput` before any pricing request.
 
 `QuoteCreateLogProject` sends a `POST`, but it prices an order without
 placing one, so it is a read: it is retried after a failure that may have
