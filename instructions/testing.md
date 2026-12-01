@@ -53,4 +53,6 @@ go vet -tags live ./...
 go vet -tags livewrite ./...
 ```
 
+`TestLiveEvidence404` (tag `live`) records the absence replies of decision-read routes for random nonexistent IDs, using GET only; it runs only with `VNGCLOUD_LIVE_EVIDENCE=1` and writes keys and kinds to `VNGCLOUD_EVIDENCE_OUT` inside a `0700` directory. Its results live in the [absence evidence](../docs/design/decision-reads-evidence.md) design.
+
 Run `make live` or any other live verification only when the brief asks for live verification, including read-only runs. Only the manager performs authorized live verification under the [worktree credential rule](workflow.md#worktrees-and-parallel-work); workers report required live checks to the manager. `make live` calls the real API and needs `.env`; never read its values into context. Compilation is not live verification. Live writes also require the approvals, gates, serialization, and cleanup in [live data](live-data.md).

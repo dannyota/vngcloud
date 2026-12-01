@@ -8,6 +8,7 @@ code starts. Decisions with lasting trade-offs also get an
 |-|-|
 | [SDK and CLI](sdk-and-cli.md) | Approved |
 | [Decision reads](decision-reads.md) | Accepted. [Internal API](decision-reads-api.md) |
+| [Decision reads absence evidence](decision-reads-evidence.md) | Evidence |
 | [CLI](cli.md) | Approved |
 | [CLI release binaries](release-binaries.md) | Proposed |
 | [Billing and pricing](billing.md) | Approved |
