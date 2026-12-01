@@ -418,7 +418,7 @@ func TestQuotaSuccessCredentialRedaction(t *testing.T) {
 type quotaTestTokenSource struct{}
 
 func (quotaTestTokenSource) Token(context.Context) (transport.Token, error) {
-	return transport.Token{AccessToken: "synthetic-quota-test-credential", ExpiresAt: time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)}, nil
+	return transport.Token{AccessToken: "synthetic-quota-test-credential", ExpiresAt: time.Now().Add(time.Hour)}, nil
 }
 
 func (quotaTestTokenSource) Invalidate(string) {}
@@ -535,7 +535,7 @@ func (s *monitorRefreshTokens) Token(context.Context) (transport.Token, error) {
 	if s.calls > 1 {
 		value = s.second
 	}
-	return transport.Token{AccessToken: value, ExpiresAt: time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)}, nil
+	return transport.Token{AccessToken: value, ExpiresAt: time.Now().Add(time.Hour)}, nil
 }
 
 func (*monitorRefreshTokens) Invalidate(string) {}

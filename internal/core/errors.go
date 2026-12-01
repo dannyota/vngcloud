@@ -18,7 +18,7 @@ var (
 	// ErrAuth marks an authentication failure.
 	ErrAuth = errors.New("vngcloud: authentication failed")
 	// ErrNotFound marks a missing resource.
-	ErrNotFound = errors.New("vngcloud: resource not found")
+	ErrNotFound = transport.ErrNotFound
 	// ErrPermission marks a permission failure.
 	ErrPermission = errors.New("vngcloud: permission denied")
 	// ErrRateLimited marks a rate limit response.

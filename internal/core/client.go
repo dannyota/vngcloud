@@ -44,6 +44,7 @@ type Client struct {
 	err error
 
 	projectMu           transport.Gate
+	decisionProject     *decisionProjectEntry
 	projectID           string
 	configuredProjectID string
 	projectUserID       int
@@ -157,14 +158,24 @@ func buildClient(settings clientConfig) (*Client, error) {
 			})
 		}
 	}
+	decisionTable := decisionRoutes(settings.region)
+	if settings.credentials == nil && settings.staticToken == "" && settings.serviceAccount == nil && !defaultAuthEndpoints(settings.iamUser, resolvedEndpoints, settings.region) {
+		decisionTable = nil
+	}
+	if settings.credentials != nil || settings.staticToken != "" || settings.serviceAccount != nil || !defaultAuthEndpoints(settings.iamUser, resolvedEndpoints, settings.region) {
+		delete(decisionTable, DecisionClusterGet)
+		delete(decisionTable, DecisionClusterDelete)
+	}
 	tc := transport.New(transport.Config{
-		HTTPClient:    httpClient,
-		TokenSource:   ts,
-		RetryCount:    settings.retryCount,
-		RetryInterval: settings.retryInterval,
-		UserAgent:     settings.userAgent,
-		Capture:       capture,
-		Logger:        logger,
+		DecisionRoutes: decisionTable,
+		VerifyIdentity: verifyDecisionIdentity,
+		HTTPClient:     httpClient,
+		TokenSource:    ts,
+		RetryCount:     settings.retryCount,
+		RetryInterval:  settings.retryInterval,
+		UserAgent:      settings.userAgent,
+		Capture:        capture,
+		Logger:         logger,
 	})
 
 	c := &Client{
@@ -354,6 +365,15 @@ func (c *Client) Endpoint(product routes.Product) string {
 // RouteURL builds a URL using the configured endpoints.
 func (c *Client) RouteURL(route routes.Route) string {
 	return routes.URL(c, route)
+}
+
+// DoDecisionJSON returns verified evidence for a decision response.
+func (c *Client) DoDecisionJSON(ctx context.Context, req transport.Request, out any) (transport.DecisionEvidence, error) {
+	if c.err != nil {
+		return transport.DecisionEvidence{}, c.err
+	}
+	evidence, err := c.transport.DoDecisionJSON(ctx, req, out)
+	return evidence, wrapTransportErr(err)
 }
 
 // DoJSON sends a request and decodes its JSON response.

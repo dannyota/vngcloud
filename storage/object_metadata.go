@@ -5,22 +5,12 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"danny.vn/vngcloud/internal/transport"
 )
 
 func (c *ObjectClient) objectScalarHeader(h http.Header, name string, maxBytes int) string {
-	var value string
-	seen := false
-	for key, values := range h {
-		if !strings.EqualFold(key, name) {
-			continue
-		}
-		if seen || len(values) != 1 {
-			return ""
-		}
-		seen = true
-		value = values[0]
-	}
-	return c.filterObjectMetadata(value, maxBytes)
+	return transport.ObjectScalarHeader(h, name, maxBytes, c.credentials.AccessKeyID.Reveal(), c.credentials.SecretAccessKey.Reveal())
 }
 
 func (c *ObjectClient) objectTime(value string, maxBytes int, layout string) *time.Time {

@@ -106,7 +106,8 @@ func TestSyntheticMutationCLIRealTransport(t *testing.T) {
 			t.Run(command+"/"+tc.name, func(t *testing.T) {
 				withCleanEnv(t)
 				var sends, quotes, reads atomic.Int32
-				baseline := "2500-12-01T05:19:45Z"
+				now := time.Now().UTC().Truncate(time.Second)
+				baseline := now.AddDate(0, 1, 0).Format(time.RFC3339)
 				status := "ACTIVE"
 				if recovery {
 					baseline = "2000-12-01T05:19:45Z"
@@ -141,7 +142,7 @@ func TestSyntheticMutationCLIRealTransport(t *testing.T) {
 						}
 						if sends.Load() > 0 && tc.confirm {
 							snapshot["status"] = "ACTIVE"
-							snapshot["endTime"] = "2501-01-01T05:19:45Z"
+							snapshot["endTime"] = now.AddDate(0, 2, 0).Format(time.RFC3339)
 						}
 						_ = json.NewEncoder(w).Encode(snapshot)
 					case "/billing-api/v2/synthetic/quota-syn-1/quota-detail", "/billing-api/v2/synthetic/quota-syn-2/quota-detail":
@@ -210,7 +211,7 @@ func TestSyntheticMutationCLIRealTransport(t *testing.T) {
 				} else if !ensure {
 					end := baseline
 					if tc.stale {
-						end = "2500-12-02T05:19:45Z"
+						end = now.AddDate(0, 1, 1).Format(time.RFC3339)
 					}
 					args = append(args, "--expected-end-time", end)
 				}
@@ -262,7 +263,7 @@ func TestSyntheticMutationCLIRealTransport(t *testing.T) {
 				}
 				if tc.confirm {
 					q, ok := value["Quota"].(map[string]any)
-					if !ok || q["EndTime"] != "2501-01-01T05:19:45Z" {
+					if !ok || q["EndTime"] != now.AddDate(0, 2, 0).Format(time.RFC3339) {
 						t.Fatalf("quota=%v", value["Quota"])
 					}
 				}
@@ -364,7 +365,7 @@ func TestSyntheticMutationCLISendFailures(t *testing.T) {
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
 				var sends, dials, detailReads atomic.Int32
-				expiry := "2500-12-01T05:19:45Z"
+				expiry := time.Now().UTC().Truncate(time.Second).AddDate(0, 1, 0).Format(time.RFC3339)
 				body, err := os.ReadFile("../../testdata/monitor/GetSyntheticQuotaRecovered.json")
 				if err != nil {
 					t.Fatal(err)
@@ -613,6 +614,7 @@ func TestSyntheticMutationRenderFailureDoesNotPrintAgain(t *testing.T) {
 	for _, command := range []string{"recover-synthetic-quota", "renew-synthetic-quota", "ensure-synthetic-quota"} {
 		t.Run(command, func(t *testing.T) {
 			withCleanEnv(t)
+			expiry := time.Now().UTC().Truncate(time.Second).AddDate(0, 1, 0).Format(time.RFC3339)
 			var sends atomic.Int32
 			opts := syntheticCLITestOptions(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
@@ -623,7 +625,7 @@ func TestSyntheticMutationRenderFailureDoesNotPrintAgain(t *testing.T) {
 					}
 					raw := mustSyntheticCLIFixture(t, name)
 					if command == "renew-synthetic-quota" {
-						raw = bytes.ReplaceAll(raw, []byte("2026-12-01"), []byte("2500-12-01"))
+						raw = bytes.ReplaceAll(raw, []byte("2026-12-01T05:19:45.000+00:00"), []byte(expiry))
 					}
 					_, _ = w.Write(raw)
 				case "/billing-api/v2/synthetic/quota-syn-1/quota-detail":
@@ -646,7 +648,7 @@ func TestSyntheticMutationRenderFailureDoesNotPrintAgain(t *testing.T) {
 			case "recover-synthetic-quota":
 				args = append(args, "--expected-quota-id", "quota-syn-1")
 			case "renew-synthetic-quota":
-				args = append(args, "--expected-end-time", "2500-12-01T05:19:45Z")
+				args = append(args, "--expected-end-time", expiry)
 			}
 			out := new(syntheticBrokenOutput)
 			var stderr bytes.Buffer
@@ -668,7 +670,8 @@ func TestSyntheticMutationCLIRetainedAttemptOutcomes(t *testing.T) {
 					withCleanEnv(t)
 					var sends, reads, quotes atomic.Int32
 					ready := make(chan struct{})
-					baseline := "2500-12-01T05:19:45Z"
+					now := time.Now().UTC().Truncate(time.Second)
+					baseline := now.AddDate(0, 1, 0).Format(time.RFC3339)
 					name := "GetSyntheticQuotaRecovered"
 					if recovery {
 						baseline = "2000-10-25T21:43:00Z"
@@ -692,7 +695,7 @@ func TestSyntheticMutationCLIRetainedAttemptOutcomes(t *testing.T) {
 									return
 								}
 								snapshot["status"] = "ACTIVE"
-								snapshot["endTime"] = "2600-01-01T00:00:00Z"
+								snapshot["endTime"] = now.AddDate(0, 2, 0).Format(time.RFC3339)
 							}
 							_ = json.NewEncoder(w).Encode(snapshot)
 						case "/billing-api/v2/synthetic/quota-syn-1/quota-detail":
@@ -782,7 +785,7 @@ func TestSyntheticMutationCLIRetainedAttemptOutcomes(t *testing.T) {
 					}
 					secondArgs := slices.Clone(args)
 					if mode != "confirmed matching" {
-						secondArgs[len(secondArgs)-1] = "2500-12-02T00:00:00Z"
+						secondArgs[len(secondArgs)-1] = now.AddDate(0, 1, 1).Format(time.RFC3339)
 						if recovery || ensure {
 							secondArgs[len(secondArgs)-1] = "other"
 						}
@@ -879,7 +882,7 @@ func TestSyntheticCreateDeleteCLITransport(t *testing.T) {
 					}
 					return string(b)
 				}
-				quota := strings.ReplaceAll(fixture("GetSyntheticQuotaCreated"), "2026-12-01", "2501-12-01")
+				quota := strings.ReplaceAll(fixture("GetSyntheticQuotaCreated"), "2026-12-01", time.Now().UTC().AddDate(0, 1, 0).Format("2006-01-02"))
 				handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					switch {
 					case r.Method == http.MethodDelete && r.URL.Path == "/billing-api/v1/synthetic/quota", r.Method == http.MethodPost && r.URL.Path == "/billing-api/v2/synthetic/quota":
@@ -1106,6 +1109,7 @@ func TestSyntheticLifecycleCLISendFailures(t *testing.T) {
 		for _, mode := range []string{"dial", "cancel before", "cancel after", "timeout"} {
 			t.Run(command+mode, func(t *testing.T) {
 				withCleanEnv(t)
+				expiryDate := time.Now().UTC().AddDate(0, 1, 0).Format("2006-01-02")
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
 				var sends, dials, finalReads atomic.Int32
@@ -1127,7 +1131,7 @@ func TestSyntheticLifecycleCLISendFailures(t *testing.T) {
 							w.WriteHeader(404)
 							_, _ = w.Write(mustSyntheticCLIFixture(t, "GetSyntheticQuotaDeleted"))
 						} else {
-							_, _ = io.WriteString(w, strings.ReplaceAll(string(mustSyntheticCLIFixture(t, "GetSyntheticQuotaCreated")), "2026-12-01", "2500-12-01"))
+							_, _ = io.WriteString(w, strings.ReplaceAll(string(mustSyntheticCLIFixture(t, "GetSyntheticQuotaCreated")), "2026-12-01", expiryDate))
 						}
 					case strings.HasSuffix(r.URL.Path, "/quota-detail"):
 						_, _ = w.Write(mustSyntheticCLIFixture(t, "GetSyntheticQuotaCreatedDetail"))
@@ -1213,6 +1217,7 @@ func TestSyntheticCreateCLIReadbackOutcomes(t *testing.T) {
 	for _, mode := range []string{"confirmed", "malformed", "payment", "read forbidden", "price", "unpriced", "changed", "nonencodable"} {
 		t.Run(mode, func(t *testing.T) {
 			withCleanEnv(t)
+			now := time.Now().UTC()
 			var sends, quotes, reads atomic.Int32
 			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
@@ -1224,8 +1229,8 @@ func TestSyntheticCreateCLIReadbackOutcomes(t *testing.T) {
 					}
 					if sends.Load() > 0 && (mode == "confirmed" || mode == "nonencodable") || mode == "changed" && n > 1 {
 						body := string(mustSyntheticCLIFixture(t, "GetSyntheticQuotaCreated"))
-						body = strings.ReplaceAll(body, "2026-11-01", "2500-11-01")
-						body = strings.ReplaceAll(body, "2026-12-01", "2500-12-01")
+						body = strings.ReplaceAll(body, "2026-11-01", now.AddDate(0, 0, 1).Format("2006-01-02"))
+						body = strings.ReplaceAll(body, "2026-12-01", now.AddDate(0, 1, 0).Format("2006-01-02"))
 						if mode == "nonencodable" {
 							var q map[string]any
 							if e := json.Unmarshal([]byte(body), &q); e != nil {
@@ -1343,6 +1348,7 @@ func TestSyntheticLifecycleCLIRetainedAttempts(t *testing.T) {
 			for _, mode := range []string{"matching", "changed", "unresolved"} {
 				t.Run(fmt.Sprintf("%s/%t/%s", command, unknown, mode), func(t *testing.T) {
 					withCleanEnv(t)
+					now := time.Now().UTC()
 					var sends, quotes atomic.Int32
 					ready := make(chan struct{})
 					handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1374,8 +1380,8 @@ func TestSyntheticLifecycleCLIRetainedAttempts(t *testing.T) {
 								return
 							}
 							body := string(mustSyntheticCLIFixture(t, "GetSyntheticQuotaCreated"))
-							body = strings.ReplaceAll(body, "2026-11-01", "2500-11-01")
-							body = strings.ReplaceAll(body, "2026-12-01", "2500-12-01")
+							body = strings.ReplaceAll(body, "2026-11-01", now.AddDate(0, 0, 1).Format("2006-01-02"))
+							body = strings.ReplaceAll(body, "2026-12-01", now.AddDate(0, 1, 0).Format("2006-01-02"))
 							_, _ = io.WriteString(w, body)
 						case strings.HasSuffix(r.URL.Path, "/quota-detail"):
 							_, _ = w.Write(mustSyntheticCLIFixture(t, "GetSyntheticQuotaCreatedDetail"))
@@ -1523,7 +1529,8 @@ func TestSyntheticMutationMalformedTimestampOutcome(t *testing.T) {
 		t.Run(command, func(t *testing.T) {
 			withCleanEnv(t)
 			var sends atomic.Int32
-			baseline := "2500-12-01T05:19:45Z"
+			now := time.Now().UTC().Truncate(time.Second)
+			baseline := now.AddDate(0, 1, 0).Format(time.RFC3339)
 			name := "GetSyntheticQuotaRecovered"
 			if command == "recover-synthetic-quota" {
 				baseline = "2000-10-25T21:43:00Z"
@@ -1747,11 +1754,12 @@ func TestEnsureSyntheticQuotaCLIDefaults(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			withCleanEnv(t)
+			expiry := time.Now().UTC().Truncate(time.Second).AddDate(0, 1, 0).Format(time.RFC3339)
 			var sends, quotes atomic.Int32
 			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/billing-api/v1/synthetic/quota":
-					body := strings.ReplaceAll(string(mustSyntheticCLIFixture(t, "GetSyntheticQuotaRecovered")), "2026-12-01T05:19:45.000+00:00", "2500-12-01T05:19:45Z")
+					body := strings.ReplaceAll(string(mustSyntheticCLIFixture(t, "GetSyntheticQuotaRecovered")), "2026-12-01T05:19:45.000+00:00", expiry)
 					_, _ = io.WriteString(w, body)
 				case "/billing-api/v2/synthetic/quota-syn-1/quota-detail":
 					_, _ = w.Write(mustSyntheticCLIFixture(t, "GetSyntheticQuotaDetailNullable"))

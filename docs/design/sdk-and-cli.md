@@ -99,8 +99,8 @@ import cycle is possible.
 logs nothing. With it:
 
 - The transport logs each HTTP attempt at Debug level as `request` with the
-  method, the URL path without the query string, the status, and the
-  duration. An attempt with no response has no status.
+  method, query-free URL path (or, for decision reads and guarded writes, the
+  operation and fixed route name), status if any, and duration.
 - IAM User login logs only `login started` and `login finished` with the
   outcome, `ok` or `failed`. Its own HTTP requests are not logged.
 - Service-account exchange logging and capture exclusion follow its

@@ -52,6 +52,12 @@ func (c *Client) DoProjectDiscoveryJSONStatus(ctx context.Context, req Request, 
 }
 
 func (c *Client) doDiscoveryJSONStatus(ctx context.Context, req Request, out any, before func(context.Context) error, statusErrors bool) (int, error) {
+	if req.Decision != nil {
+		if req.NotSent != nil {
+			*req.NotSent = true
+		}
+		return 0, decisionFailure(req, 0)
+	}
 	credentials, ok := ctx.Value(discoveryCredentialsKey{}).(*discoveryCredentials)
 	if !ok {
 		ctx = NewDiscoveryContext(ctx)
@@ -103,6 +109,10 @@ func guardDiscoveryResponse(req Request, sent *http.Request, status int, raw []b
 }
 
 func unsafeDiscoveryResponse(raw []byte, credentials map[string]bool, validateJSON bool) bool {
+	return unsafeResponseBounded(raw, credentials, validateJSON, 0)
+}
+
+func unsafeResponseBounded(raw []byte, credentials map[string]bool, validateJSON bool, maxDepth int) bool {
 	for credential := range credentials {
 		if bytes.Contains(raw, []byte(credential)) {
 			return true
@@ -120,6 +130,9 @@ func unsafeDiscoveryResponse(raw []byte, credentials map[string]bool, validateJS
 			switch delimiter {
 			case '{', '[':
 				depth++
+				if maxDepth > 0 && depth > maxDepth {
+					return true
+				}
 			case '}', ']':
 				depth--
 			}

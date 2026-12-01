@@ -1953,7 +1953,7 @@ func TestMonitorReadsRefreshCredentialsAcrossFormats(t *testing.T) {
 						}
 						fixture := monitorReadFixture(t)
 						var clock atomic.Int64
-						clock.Store(time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).Unix())
+						clock.Store(time.Now().Unix())
 						attempts := 0
 						opts := newFakeServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 							if r.URL.Path != target {
@@ -2092,7 +2092,7 @@ func TestMonitorReadsOperationCredentialsAcrossFormats(t *testing.T) {
 							}
 							referenceCalls := 0
 							var clock atomic.Int64
-							clock.Store(time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).Unix())
+							clock.Store(time.Now().Unix())
 							attempts := 0
 							opts := newFakeServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 								if r.URL.Path == refreshTarget {

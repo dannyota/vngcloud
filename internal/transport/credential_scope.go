@@ -10,6 +10,9 @@ import (
 // ErrCredentialLimit reports exhausted credential observation capacity.
 var ErrCredentialLimit = errors.New("credential safety limit exceeded")
 
+// ErrDecisionRevoked reports revoked decision identity continuity.
+var ErrDecisionRevoked = errors.New("decision identity revoked")
+
 // ErrRedactionLimit reports exhausted redaction capacity.
 var ErrRedactionLimit = errors.New("redaction safety limit exceeded")
 
@@ -17,17 +20,29 @@ type credentialScopeKey struct{}
 
 // CredentialScope retains bounded credentials for an operation.
 type CredentialScope struct {
-	mu               sync.Mutex
-	values           []string
-	seen             map[string]struct{}
-	bytes            int
-	exhausted        bool
-	mutationSent     bool
-	captureForbidden bool
-	redactions       []string
-	redactionSeen    map[string]struct{}
-	redactionBytes   int
-	redactionFailed  bool
+	mu                      sync.Mutex
+	values                  []string
+	seen                    map[string]struct{}
+	bytes                   int
+	exhausted               bool
+	decisionRevoked         bool
+	decisionProject         VerifiedIdentity
+	decisionProjectBound    bool
+	decisionSignedPair      [32]byte
+	decisionSignedPairBound bool
+	decisionBearer          string
+	decisionBearerBound     bool
+	decisionPrincipal       Principal
+	decisionPrincipalBound  bool
+	decisionIdentities      map[decisionIdentityKey]decisionIdentityResult
+	decisionReceiptSequence uint64
+	decisionSourceBytes     int
+	mutationSent            bool
+	captureForbidden        bool
+	redactions              []string
+	redactionSeen           map[string]struct{}
+	redactionBytes          int
+	redactionFailed         bool
 }
 
 // WithCredentialScope creates or inherits an operation scope.
@@ -106,7 +121,7 @@ func (s *CredentialScope) ForbidCapture() {
 func (s *CredentialScope) captureAllowed() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return !s.captureForbidden && !s.mutationSent && !s.exhausted && !s.redactionFailed
+	return !s.captureForbidden && !s.mutationSent && !s.exhausted && !s.decisionRevoked && !s.redactionFailed
 }
 
 // RestoreMutationEvidence retains a previously observed possible mutation.
@@ -132,6 +147,9 @@ func (s *CredentialScope) WithFinalSnapshot(fn func([]string, []string, bool, er
 	if s.exhausted {
 		err = ErrCredentialLimit
 	}
+	if s.decisionRevoked {
+		err = errors.Join(err, ErrDecisionRevoked)
+	}
 	fn(append([]string(nil), s.values...), append([]string(nil), s.redactions...), s.mutationSent, err)
 }
 
@@ -139,6 +157,9 @@ func (s *CredentialScope) WithFinalSnapshot(fn func([]string, []string, bool, er
 func (s *CredentialScope) Observe(value string) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.decisionRevoked {
+		return append([]string(nil), s.values...), ErrDecisionRevoked
+	}
 	if s.exhausted {
 		return append([]string(nil), s.values...), ErrCredentialLimit
 	}

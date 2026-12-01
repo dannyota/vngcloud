@@ -564,7 +564,7 @@ func TestCreateNotificationQuotaAPIErrorBeforeSend(t *testing.T) {
 type quotaInvalidateTokens struct{ failure error }
 
 func (*quotaInvalidateTokens) Token(context.Context) (transport.Token, error) {
-	return transport.Token{AccessToken: "synthetic-token", ExpiresAt: time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)}, nil
+	return transport.Token{AccessToken: "synthetic-token", ExpiresAt: time.Now().Add(time.Hour)}, nil
 }
 func (*quotaInvalidateTokens) Invalidate(string)                                 {}
 func (p *quotaInvalidateTokens) InvalidateContext(context.Context, string) error { return p.failure }

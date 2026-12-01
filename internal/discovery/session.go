@@ -165,6 +165,15 @@ func (s *Session) Preflight(calls int) error {
 	return nil
 }
 
+// BeforeDecisionProbe reserves and paces one identity probe.
+func (s *Session) BeforeDecisionProbe(ctx context.Context) error {
+	if err := s.Preflight(1); err != nil {
+		return err
+	}
+	s.requests++
+	return s.BeforeAttempt(ctx)
+}
+
 // AddRows reserves rows within the 10000-row limit.
 func (s *Session) AddRows(n int) error {
 	if err := s.ctx.Err(); err != nil {

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"danny.vn/vngcloud/internal/core"
 	"danny.vn/vngcloud/internal/endpoints"
@@ -66,6 +67,8 @@ func TestSyntheticDeleteExhaustsAtConfirmation(t *testing.T) {
 			w.WriteHeader(http.StatusInternalServerError)
 		}
 	})))
+	now := emailFakeClock(c)
+	*now = time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC)
 	out, err := c.DeleteSyntheticQuota(ctx, &DeleteSyntheticQuotaInput{ExpectedQuotaID: "quota-syn-2"})
 	var api *core.APIError
 	if out != nil || sends.Load() != 1 || !errors.Is(err, transport.ErrCredentialLimit) || !errors.Is(err, core.ErrNotSettled) || !errors.As(err, &api) || api.Code != "InvalidResponse" {

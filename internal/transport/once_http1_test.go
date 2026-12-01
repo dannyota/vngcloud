@@ -213,3 +213,47 @@ func TestCredentialScreenRunsOnSDKRetry(t *testing.T) {
 		t.Fatalf("err=%v received=%d screens=%d", err, received.Load(), screens.Load())
 	}
 }
+
+func TestDecisionHTTP1RetryRunsAdmission(t *testing.T) {
+	for _, retries := range []int32{0, 1} {
+		for _, screened := range []bool{false, true} {
+			t.Run(fmt.Sprintf("retries=%d/screened=%t", retries, screened), func(t *testing.T) {
+				var received, admissions atomic.Int32
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					_, _ = io.Copy(io.Discard, r.Body)
+					if r.URL.Path == "/warmup" {
+						w.WriteHeader(http.StatusNoContent)
+						return
+					}
+					if received.Add(1) == 1 {
+						conn, _, err := w.(http.Hijacker).Hijack()
+						if err != nil {
+							t.Error(err)
+							return
+						}
+						_ = conn.Close()
+						return
+					}
+					_, _ = w.Write([]byte(`{}`))
+				}))
+				defer server.Close()
+				hc := server.Client()
+				defer hc.CloseIdleConnections()
+				client := New(Config{HTTPClient: hc, RetryCount: int(retries), RetryInterval: time.Nanosecond})
+				if _, _, _, err := client.DoRaw(context.Background(), Request{URL: server.URL + "/warmup"}); err != nil {
+					t.Fatal(err)
+				}
+				ctx := context.Background()
+				if screened {
+					ctx = WithCredentialScreen(ctx, func([]string) error { admissions.Add(1); return nil })
+				}
+				var out struct{}
+				req := Request{URL: server.URL, Decision: &DecisionRequest{Method: http.MethodGet, URL: server.URL}}
+				err := doDecisionTest(t, client, ctx, req, &out)
+				if (err == nil) != (retries == 1) || received.Load() != retries+1 || (screened && admissions.Load() != retries+1) {
+					t.Fatalf("err=%v receives=%d admissions=%d", err, received.Load(), admissions.Load())
+				}
+			})
+		}
+	}
+}

@@ -36,7 +36,7 @@ func (s *quoteTokens) Token(context.Context) (transport.Token, error) {
 	if len(s.values) > 0 {
 		value = s.values[min(call-1, len(s.values)-1)]
 	}
-	return transport.Token{AccessToken: value, ExpiresAt: time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)}, nil
+	return transport.Token{AccessToken: value, ExpiresAt: time.Now().Add(time.Hour)}, nil
 }
 
 func (*quoteTokens) Invalidate(string) {}

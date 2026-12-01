@@ -3,15 +3,14 @@ package transport
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // Token holds an access token and its expiration.
@@ -40,13 +39,15 @@ type TokenSource interface {
 
 // Client sends requests with authentication, retry, and capture settings.
 type Client struct {
-	httpClient    *http.Client
-	tokenSource   TokenSource
-	retryCount    int
-	retryInterval time.Duration
-	userAgent     string
-	capture       CaptureFunc
-	logger        *slog.Logger
+	decisionRoutes map[DecisionRouteID]DecisionRoute
+	verifyIdentity IdentityVerifier
+	httpClient     *http.Client
+	tokenSource    TokenSource
+	retryCount     int
+	retryInterval  time.Duration
+	userAgent      string
+	capture        CaptureFunc
+	logger         *slog.Logger
 
 	mu        sync.RWMutex
 	token     *Token
@@ -65,31 +66,6 @@ type Capture struct {
 // CaptureFunc receives an observed response.
 type CaptureFunc func(Capture)
 
-// New builds a transport client from its configuration.
-func New(cfg Config) *Client {
-	httpClient := cfg.HTTPClient
-	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 120 * time.Second}
-	}
-	retryCount := cfg.RetryCount
-	if retryCount < 0 {
-		retryCount = 0
-	}
-	retryInterval := cfg.RetryInterval
-	if retryInterval <= 0 {
-		retryInterval = time.Second
-	}
-	return &Client{
-		httpClient:    httpClient,
-		tokenSource:   cfg.TokenSource,
-		retryCount:    retryCount,
-		retryInterval: retryInterval,
-		userAgent:     cfg.UserAgent,
-		capture:       cfg.Capture,
-		logger:        cfg.Logger,
-	}
-}
-
 // Request describes one transport request and its handling rules.
 type Request struct {
 	// NotSent is reset for each call and becomes true only on an error when
@@ -102,6 +78,12 @@ type Request struct {
 	notSentState *bool
 
 	discovery            bool
+	decisionPublication  *decisionPublication
+	decisionProbe        *IdentityProbe
+	decisionProbeKind    ProbeKind
+	decisionBearer       string
+	decisionVerified     VerifiedIdentity
+	decisionRecovery     *bool
 	discoveryErrorStatus bool
 	beforeAttempt        func(context.Context) error
 
@@ -112,6 +94,9 @@ type Request struct {
 	Body      any
 	OK        []int
 	SkipAuth  bool
+
+	// Decision enables the exact decision response contract.
+	Decision *DecisionRequest
 
 	// Idempotent marks a request as safe to retry after a failure that may
 	// have already reached the server. GET, HEAD, PUT, and DELETE are
@@ -251,8 +236,18 @@ func (c *Client) DoJSON(ctx context.Context, req Request, out any) error {
 // on error, so a caller can build an error envelope that names the actual
 // status a 2xx response carried.
 func (c *Client) DoJSONStatus(ctx context.Context, req Request, out any) (int, error) {
+	if req.Decision != nil && req.decisionPublication == nil {
+		if req.NotSent != nil {
+			*req.NotSent = true
+		}
+		return 0, decisionFailure(req, 0)
+	}
 	_, screened := ctx.Value(credentialScreenKey{}).(func([]string) error)
-	if req.NoCookies || screened {
+	if req.Decision != nil {
+		ctx, _ = WithCredentialScope(ctx)
+		req.Sensitive = true
+	}
+	if req.NoCookies || screened || req.Decision != nil {
 		return c.doJSONStatus(ctx, req, out, c.rawClient())
 	}
 	return c.doJSONStatus(ctx, req, out, c.httpClient)
@@ -276,12 +271,12 @@ func (c *Client) doJSONStatus(ctx context.Context, req Request, out any, client 
 		}
 		return 0, err
 	}
-	statusCode, _, body, err := c.doAuthenticated(ctx, req, client)
+	statusCode, contentType, body, err := c.doAuthenticated(ctx, req, client)
 	if observeErr := req.observeCredential(ctx, ""); observeErr != nil {
 		return statusCode, observeErr
 	}
 	if err != nil {
-		if errors.Is(err, ErrBodyTooLarge) && statusCode >= http.StatusBadRequest && !req.BodyLimitOverridesStatus {
+		if errors.Is(err, ErrBodyTooLarge) && statusCode >= http.StatusBadRequest && !req.BodyLimitOverridesStatus && req.Decision == nil {
 			// Classify from the status alone. The oversized body is discarded,
 			// so neither its text nor a partial envelope can reach the error.
 			return statusCode, decodeError(req, statusCode, nil)
@@ -289,78 +284,45 @@ func (c *Client) doJSONStatus(ctx context.Context, req Request, out any, client 
 		return statusCode, err
 	}
 
+	if req.Decision != nil && req.decisionProbe == nil {
+		rule := c.decisionRoutes[req.Decision.Route].Absence
+		if rule != nil && req.Decision.Missing != ReportNotFound {
+			if err := decisionScreen(ctx, req, body); err != nil {
+				return 0, err
+			}
+			credentials, err := Credentials(ctx)
+			if err != nil {
+				return 0, err
+			}
+			values := make(map[string]bool, len(credentials))
+			for _, value := range credentials {
+				if value != "" {
+					values[value] = true
+				}
+			}
+			if unsafeAbsenceBody(body, values) {
+				return 0, decisionFailure(req, 0)
+			}
+			match := rule.Match(statusCode, contentType, body)
+			switch match {
+			case Absent, CorroboratesAbsence:
+				req.decisionPublication.absence = match
+				return 0, nil
+			case AbsenceCandidate:
+				return 0, decisionFailure(req, 0)
+			case NoAbsence:
+			default:
+				return 0, decisionFailure(req, 0)
+			}
+		}
+	}
 	if !containsStatus(req.OK, statusCode) {
+		if req.Decision != nil {
+			return statusCode, decisionStatusError(req, statusCode)
+		}
 		return statusCode, decodeError(req, statusCode, body)
 	}
-	return decodeSuccessBody(req, statusCode, body, out)
-}
-
-// doAuthenticated attaches a token to req (unless req.SkipAuth is set),
-// sends it through client with send's retry policy, and retries once more
-// with a refreshed token after a 401 that req did not opt out of
-// authentication for. It returns the final status, Content-Type header, and
-// raw body. SentCredentials records credentials across both sends.
-func (c *Client) doAuthenticated(ctx context.Context, req Request, client *http.Client) (status int, contentTypeResult string, bodyResult []byte, resultErr error) {
-	finish := req.beginNotSent()
-	defer func() { finish(resultErr) }()
-	if err := req.checkAPIKey(); err != nil {
-		return 0, "", nil, err
-	}
-	if req.usesToken() {
-		if err := c.EnsureToken(ctx); err != nil {
-			return 0, "", nil, err
-		}
-		// A nil tokenSource means this Client was built without any
-		// authentication at all (test wiring); it sends unauthenticated
-		// requests on purpose. A configured source that yields an empty
-		// token, in contrast, must never let the request go out.
-		if c.tokenSource != nil && c.currentToken().AccessToken == "" {
-			return 0, "", nil, &APIError{Operation: req.Operation, StatusCode: http.StatusUnauthorized, Err: errNoToken}
-		}
-	}
-
-	statusCode, contentType, body, sent, err := c.send(ctx, req, client)
-	if err != nil {
-		if statusCode == http.StatusUnauthorized && req.usesToken() && c.tokenSource != nil {
-			if invalidateErr := c.invalidateOnceContext(ctx, sent); invalidateErr != nil {
-				if req.KeepObservedStatus {
-					return statusCode, "", nil, bodyFailure(req, statusCode, invalidateErr)
-				}
-				return 0, "", nil, invalidateErr
-			}
-		}
-		return statusCode, "", nil, err
-	}
-	if statusCode == http.StatusUnauthorized && req.usesToken() && c.tokenSource != nil {
-		if req.Once {
-			// ADR 0003 rule 3: invalidate the sent token as usual, but never
-			// resend. The caller gets this 401 back; a later call, Once or
-			// not, fetches a fresh token instead of reusing the rejected one.
-			if err := c.invalidateOnceContext(ctx, sent); err != nil {
-				if req.KeepObservedStatus {
-					return statusCode, "", nil, bodyFailure(req, statusCode, err)
-				}
-				return 0, "", nil, err
-			}
-			return statusCode, contentType, body, nil
-		}
-		if err := c.invalidateAndRefresh(ctx, sent); err != nil {
-			return 0, "", nil, err
-		}
-		statusCode, contentType, body, sent, err = c.send(ctx, req, client)
-		if err != nil {
-			if statusCode == http.StatusUnauthorized {
-				if invalidateErr := c.invalidateOnceContext(ctx, sent); invalidateErr != nil {
-					if req.KeepObservedStatus {
-						return statusCode, "", nil, bodyFailure(req, statusCode, invalidateErr)
-					}
-					return 0, "", nil, invalidateErr
-				}
-			}
-			return statusCode, "", nil, err
-		}
-	}
-	return statusCode, contentType, body, nil
+	return c.decodeDecisionSuccess(ctx, req, statusCode, body, out)
 }
 
 // errNoToken backs the synthetic 401 DoJSONStatus returns when EnsureToken
@@ -409,12 +371,8 @@ func (c *Client) backoff(attempt int, retryAfter time.Duration) time.Duration {
 // caller handling a 401 knows exactly which token to invalidate.
 func (c *Client) send(ctx context.Context, req Request, client *http.Client) (int, string, []byte, string, error) {
 	_, screened := ctx.Value(credentialScreenKey{}).(func([]string) error)
-	if screened {
-		for key, value := range req.Headers {
-			if value != "" && (strings.EqualFold(key, "Cookie") || strings.EqualFold(key, "Cookie2")) {
-				return 0, "", nil, "", &APIError{Operation: req.Operation, Code: "InvalidResponse", Message: "screened request cannot use cookies"}
-			}
-		}
+	if err := checkRequestHeaders(req, screened); err != nil {
+		return 0, "", nil, "", err
 	}
 	body, err := jsonBody(req.Body)
 	if err != nil {
@@ -429,10 +387,12 @@ func (c *Client) send(ctx context.Context, req Request, client *http.Client) (in
 	if req.Once {
 		maxAttempts = 0
 	}
-	if req.Once || req.NoRedirect || screened {
+	if req.Once || req.NoRedirect || screened || req.Decision != nil {
 		// A redirect can replay the method and body at another route.
 		sendClient = refuseRedirects(sendClient)
 	}
+
+	sendClient = decisionClient(req, sendClient)
 
 	var lastErr error
 	var lastRetryable bool
@@ -455,7 +415,7 @@ func (c *Client) send(ctx context.Context, req Request, client *http.Client) (in
 			}
 			httpReq.Header.Set(key, value)
 		}
-		if req.Once || screened {
+		if req.Once || screened || req.Decision != nil {
 			// net/http retries inside Do, below the SDK retry loop. A nil
 			// body or http.NoBody permits replay even without GetBody; keep
 			// an empty, non-rewindable stream so both HTTP versions refuse it.
@@ -470,6 +430,9 @@ func (c *Client) send(ctx context.Context, req Request, client *http.Client) (in
 			httpReq.Header.Set("Authorization", "Bearer "+req.APIKey)
 		} else if !req.SkipAuth {
 			sentToken = c.currentToken().AccessToken
+			if req.decisionBearer != "" {
+				sentToken = req.decisionBearer
+			}
 			if sentToken == "" && c.tokenSource != nil {
 				// A configured token source with nothing to hand out: never
 				// send this request unauthenticated on its behalf.
@@ -480,8 +443,17 @@ func (c *Client) send(ctx context.Context, req Request, client *http.Client) (in
 			}
 		}
 
+		if err := req.observeSelectedBearer(ctx, sentToken); err != nil {
+			return 0, "", nil, sentToken, err
+		}
 		if err := beforeDiscoveryAttempt(ctx, req); err != nil {
 			return 0, "", nil, sentToken, err
+		}
+		if err := c.checkDecisionRoute(req, httpReq); err != nil {
+			return 0, "", nil, sentToken, err
+		}
+		if !decisionIdentity(req.Decision, httpReq, body) {
+			return 0, "", nil, sentToken, decisionFailure(req, 0)
 		}
 		if req.NotSent != nil && ctx.Err() != nil {
 			return 0, "", nil, sentToken, &APIError{Operation: req.Operation, Err: ctx.Err()}
@@ -490,22 +462,30 @@ func (c *Client) send(ctx context.Context, req Request, client *http.Client) (in
 		if req.APIKey != "" {
 			credential = req.APIKey
 		}
+		if req.Decision != nil && !safeWireHeaderValue(credential) {
+			return 0, "", nil, sentToken, &APIError{Operation: req.Operation, Code: "InvalidResponse", Message: "invalid credential header"}
+		}
 		if err := req.observeCredential(ctx, credential); err != nil {
 			return 0, "", nil, sentToken, err
 		}
-		release, err := req.authorizeCredential(ctx)
+		release, err := req.authorizeCredential(ctx, credential, httpReq, body)
 		if err != nil {
 			return 0, "", nil, sentToken, err
 		}
 		req.recordSentCredential(credential)
 		start := time.Now()
+		var attemptID *int
+		if req.Decision != nil {
+			attemptID = new(int)
+			httpReq = httpReq.WithContext(context.WithValue(httpReq.Context(), decisionAttemptKey{}, attemptID))
+		}
 		httpReq, finishSend := req.observeSend(httpReq, sendClient)
 		release()
 		resp, err := sendClient.Do(httpReq)
 		finishSend(resp != nil, err)
 		duration := time.Since(start)
 		if err != nil {
-			c.logRequest(ctx, httpReq, 0, false, duration, req.redactValues())
+			c.logRequest(ctx, req, httpReq, 0, false, duration, req.redactValues())
 			lastErr = err
 			if req.Once {
 				// A failed dial never reached the server, so rerunning the
@@ -524,10 +504,47 @@ func (c *Client) send(ctx context.Context, req Request, client *http.Client) (in
 			}
 			return 0, "", nil, sentToken, &APIError{Operation: req.Operation, Retryable: retryableForContext(ctx, lastRetryable), Err: sanitizeNetworkError(err, req.redactValues())}
 		}
-		c.logRequest(ctx, httpReq, resp.StatusCode, true, duration, req.redactValues())
+		c.logRequest(ctx, req, httpReq, resp.StatusCode, true, duration, req.redactValues())
+		if req.Decision != nil && req.Decision.Missing == ReportNotFound && resp.StatusCode == http.StatusNotFound {
+			_ = resp.Body.Close()
+			if cause := ctx.Err(); cause != nil {
+				failure := decisionFailure(req, 0)
+				failure.Err = cause
+				return 0, "", nil, sentToken, failure
+			}
+			if !decisionIdentity(req.Decision, resp.Request, body) || !decisionResponseSources(req.Decision, resp.Request, body) || hasJSONDecision(req.Decision) && (resp.Request == nil || resp.Request.Context().Value(decisionAttemptKey{}) != attemptID) || !decisionCredential(resp.Request, credential) {
+				return 0, "", nil, sentToken, decisionFailure(req, 0)
+			}
+			return resp.StatusCode, "", nil, sentToken, nil
+		}
 
 		respBody, readErr := readBody(resp.Body, req.MaxBody)
 		closeErr := resp.Body.Close()
+		if req.Decision != nil && readErr != nil {
+			cause := ctx.Err()
+			if cause == nil && errors.Is(readErr, context.Canceled) {
+				cause = context.Canceled
+			}
+			if cause == nil && errors.Is(readErr, context.DeadlineExceeded) {
+				cause = context.DeadlineExceeded
+			}
+			if cause != nil {
+				failure := decisionFailure(req, 0)
+				failure.Err = cause
+				return 0, "", nil, sentToken, failure
+			}
+		}
+		if req.Decision != nil && (!decisionIdentity(req.Decision, resp.Request, body) || !decisionResponseSources(req.Decision, resp.Request, body) || (hasJSONDecision(req.Decision) && (resp.Request == nil || resp.Request.Context().Value(decisionAttemptKey{}) != attemptID)) || !decisionCredential(resp.Request, credential) || resp.StatusCode >= 300 && resp.StatusCode < 400 || readErr != nil || closeErr != nil) {
+			return 0, "", nil, sentToken, decisionFailure(req, 0)
+		}
+		if req.Decision != nil && req.decisionProbe == nil && c.decisionRoutes[req.Decision.Route].Absence != nil && (resp.Header.Get("Content-Encoding") != "" || !utf8.Valid(respBody)) {
+			return 0, "", nil, sentToken, decisionFailure(req, 0)
+		}
+		if req.Decision != nil && !containsStatus(req.OK, resp.StatusCode) {
+			if err := decisionScreen(ctx, req, respBody); err != nil {
+				return 0, "", nil, sentToken, err
+			}
+		}
 		if err := guardDiscoveryResponse(req, httpReq, resp.StatusCode, respBody); err != nil {
 			return resp.StatusCode, "", nil, sentToken, err
 		}
@@ -546,7 +563,6 @@ func (c *Client) send(ctx context.Context, req Request, client *http.Client) (in
 			failure := bodyFailure(req, resp.StatusCode, closeErr)
 			return failure.StatusCode, "", nil, sentToken, failure
 		}
-
 		// A non-idempotent request retries only on 429: the server has not
 		// acted on it, unlike a 502/503/504 that may have reached a handler.
 		// maxAttempts already forces this to never fire for Once.
@@ -560,6 +576,9 @@ func (c *Client) send(ctx context.Context, req Request, client *http.Client) (in
 		}
 		if req.discoveryErrorStatus && !containsStatus(req.OK, resp.StatusCode) {
 			respBody = nil
+		}
+		if req.decisionPublication != nil {
+			req.decisionPublication.capture(credential, respBody)
 		}
 		c.captureResponse(ctx, req, resp.StatusCode, respBody)
 		return resp.StatusCode, resp.Header.Get("Content-Type"), respBody, sentToken, nil
@@ -604,16 +623,16 @@ func (c *Client) captureResponse(ctx context.Context, req Request, statusCode in
 	})
 }
 
-// logRequest writes the one Debug "request" record for one HTTP attempt:
-// httpReq's method and URL path with no query string, its status (omitted
-// when hasStatus is false, for an attempt that never got a response), and
-// duration. Nothing else about the attempt, such as its headers, query
-// string, or body, is ever logged. A nil logger logs nothing.
-func (c *Client) logRequest(ctx context.Context, httpReq *http.Request, status int, hasStatus bool, duration time.Duration, values []string) {
+func (c *Client) logRequest(ctx context.Context, req Request, httpReq *http.Request, status int, hasStatus bool, duration time.Duration, values []string) {
 	if c.logger == nil {
 		return
 	}
-	attrs := []any{"method", httpReq.Method, "path", redact(httpReq.URL.Path, values)}
+	attrs := []any{"method", httpReq.Method}
+	if req.Decision != nil {
+		attrs = append(attrs, "operation", req.Operation, "route", req.Decision.Route)
+	} else {
+		attrs = append(attrs, "path", redact(httpReq.URL.Path, values))
+	}
 	if hasStatus {
 		attrs = append(attrs, "status", status)
 	}
@@ -672,29 +691,4 @@ func (c *Client) fetchToken(ctx context.Context) (Token, error) {
 // another goroutine already replaced is left alone.
 func (c *Client) invalidateOnce(sent string) {
 	_ = c.invalidateOnceContext(context.Background(), sent)
-}
-
-func (c *Client) currentToken() Token {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	if c.token == nil {
-		return Token{}
-	}
-	return *c.token
-}
-
-func jsonBody(v any) ([]byte, error) {
-	if v == nil {
-		return nil, nil
-	}
-	return json.Marshal(v)
-}
-
-func containsStatus(statuses []int, status int) bool {
-	for _, candidate := range statuses {
-		if candidate == status {
-			return true
-		}
-	}
-	return false
 }

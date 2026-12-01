@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 )
@@ -43,6 +44,25 @@ func WithCredentialScreen(ctx context.Context, screen func([]string) error) cont
 	return context.WithValue(ctx, credentialScreenKey{}, screen)
 }
 
+func (r *Request) observeSelectedBearer(ctx context.Context, credential string) error {
+	if credential == "" || r.APIKey != "" || r.SkipAuth {
+		return nil
+	}
+	scope := CredentialScopeOf(ctx)
+	if scope == nil {
+		return nil
+	}
+	scope.mu.Lock()
+	defer scope.mu.Unlock()
+	if scope.decisionBearerBound && credential != scope.decisionBearer {
+		scope.decisionRevoked = true
+	}
+	if scope.decisionRevoked {
+		return &APIError{Operation: r.Operation, Code: "InvalidResponse", Message: "decision identity revoked; response withheld", Err: ErrDecisionRevoked}
+	}
+	return nil
+}
+
 func (r *Request) observeCredential(ctx context.Context, credential string) error {
 	var values []string
 	var privateValues []string
@@ -78,12 +98,22 @@ func (r *Request) observeCredential(ctx context.Context, credential string) erro
 	return nil
 }
 
-func (r *Request) authorizeCredential(ctx context.Context) (func(), error) {
+func (r *Request) authorizeCredential(ctx context.Context, credential string, actual *http.Request, body []byte) (func(), error) {
 	scope, ok := ctx.Value(credentialScopeKey{}).(*CredentialScope)
-	if !ok {
+	if !ok || scope == nil {
+		if r.Decision != nil && r.Decision.Guard != nil {
+			return nil, decisionFailure(*r, 0)
+		}
 		return func() {}, nil
 	}
 	scope.mu.Lock()
+	if scope.decisionBearerBound && credential != "" && r.APIKey == "" && !r.SkipAuth && credential != scope.decisionBearer {
+		scope.decisionRevoked = true
+	}
+	if scope.decisionRevoked {
+		scope.mu.Unlock()
+		return nil, &APIError{Operation: r.Operation, Code: "InvalidResponse", Message: "decision identity revoked; response withheld", Err: ErrDecisionRevoked}
+	}
 	if scope.exhausted {
 		scope.mu.Unlock()
 		return nil, &APIError{Operation: r.Operation, Code: "InvalidResponse", Message: "credential observation failed; response withheld", Err: ErrCredentialLimit}
@@ -98,6 +128,27 @@ func (r *Request) authorizeCredential(ctx context.Context) (func(), error) {
 			return nil, &APIError{Operation: r.Operation, Code: "InvalidResponse", Message: "credential observation failed; response withheld", Err: err}
 		}
 	}
+	if r.Decision != nil && !decisionSourceHandoff(scope, r.Decision, actual, body, credential, r.decisionVerified) {
+		scope.mu.Unlock()
+		return nil, decisionFailure(*r, 0)
+	}
+	if r.Decision != nil && r.Decision.Guard != nil {
+		if err := checkTargetLock(ctx, r.Decision, credential); err != nil {
+			scope.mu.Unlock()
+			if errors.Is(err, ErrDecisionRevoked) {
+				return nil, &APIError{Operation: r.Operation, Code: "InvalidResponse", Message: "decision identity revoked; response withheld", Err: err}
+			}
+			return nil, decisionFailure(*r, 0)
+		}
+		lock := r.Decision.Guard.state
+		if r.Decision.Route == lock.request.Route {
+			if r.decisionPublication == nil || lock.publication != nil && lock.publication != r.decisionPublication {
+				scope.mu.Unlock()
+				return nil, decisionFailure(*r, 0)
+			}
+			lock.publication = r.decisionPublication
+		}
+	}
 	for _, value := range scope.values {
 		if !slices.Contains(r.Redact, value) {
 			r.Redact = append(r.Redact, value)
@@ -107,6 +158,14 @@ func (r *Request) authorizeCredential(ctx context.Context) (func(), error) {
 		if !slices.Contains(r.Redact, value) {
 			r.Redact = append(r.Redact, value)
 		}
+	}
+	if r.decisionPublication != nil {
+		if scope.decisionReceiptSequence == ^uint64(0) {
+			scope.mu.Unlock()
+			return nil, decisionFailure(*r, 0)
+		}
+		scope.decisionReceiptSequence++
+		r.decisionPublication.dispatchSequence = scope.decisionReceiptSequence
 	}
 	if !r.SideEffectFree && r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
 		scope.mutationSent = true
@@ -143,6 +202,12 @@ func (r Request) recordSentCredential(credential string) {
 // the caller supplied. It otherwise applies the same retry policy and, when
 // req.SkipAuth is not set, the same token handling as DoJSONStatus.
 func (c *Client) DoRaw(ctx context.Context, req Request) (int, string, []byte, error) {
+	if req.Decision != nil {
+		if req.NotSent != nil {
+			*req.NotSent = true
+		}
+		return 0, "", nil, decisionFailure(req, 0)
+	}
 	if req.Method == "" {
 		req.Method = http.MethodGet
 	}

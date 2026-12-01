@@ -27,7 +27,7 @@ func (s *syntheticQuoteCredentials) Token(context.Context) (transport.Token, err
 	index := min(int(s.calls.Add(1))-1, len(s.values)-1)
 	return transport.Token{
 		AccessToken: s.values[index],
-		ExpiresAt:   time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC),
+		ExpiresAt:   time.Now().Add(time.Hour),
 	}, nil
 }
 

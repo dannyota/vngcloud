@@ -1,16 +1,27 @@
 package transport
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 
 	"danny.vn/vngcloud/internal/jsonresponse"
 )
 
-func decodeSuccessBody(req Request, statusCode int, body []byte, out any) (int, error) {
+func decodeSuccessBody(ctx context.Context, req Request, statusCode int, body []byte, out any) (int, error) {
 	if req.AllowEmptyBody && len(body) == 0 {
 		if req.BodyWasEmpty != nil {
 			*req.BodyWasEmpty = true
+		}
+		return statusCode, nil
+	}
+	if req.Decision != nil {
+		credentials, err := Credentials(ctx)
+		if err != nil {
+			return 0, decisionFailure(req, 0)
+		}
+		if err := jsonresponse.DecodeExactScreened(body, out, req.Decision.Schema, credentials); err != nil {
+			return statusCode, decisionFailure(req, statusCode)
 		}
 		return statusCode, nil
 	}
@@ -40,6 +51,22 @@ func decodeSuccessBody(req Request, statusCode int, body []byte, out any) (int, 
 		}
 	}
 	return statusCode, nil
+}
+
+func jsonBody(v any) ([]byte, error) {
+	if v == nil {
+		return nil, nil
+	}
+	return json.Marshal(v)
+}
+
+func containsStatus(statuses []int, status int) bool {
+	for _, candidate := range statuses {
+		if candidate == status {
+			return true
+		}
+	}
+	return false
 }
 
 func bodyFailure(req Request, status int, cause error) *APIError {

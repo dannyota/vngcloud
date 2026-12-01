@@ -456,6 +456,9 @@ func (r Request) observeSend(req *http.Request, client *http.Client) (*http.Requ
 	if base == nil {
 		base = http.DefaultTransport
 	}
+	if wrapped, ok := base.(decisionRoundTripper); ok {
+		base = wrapped.base
+	}
 	if _, ok := base.(*http.Transport); !ok {
 		// Arbitrary RoundTrippers may send without trace hooks or return a
 		// dial-shaped error after a write. No evidence means unknown.

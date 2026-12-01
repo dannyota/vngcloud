@@ -269,9 +269,9 @@ type userWriteTokens struct{ calls int }
 func (s *userWriteTokens) Token(context.Context) (transport.Token, error) {
 	s.calls++
 	if s.calls == 1 {
-		return transport.Token{AccessToken: "first-bearer", ExpiresAt: time.Unix(1<<40, 0)}, nil
+		return transport.Token{AccessToken: "first-bearer", ExpiresAt: time.Now().Add(time.Hour)}, nil
 	}
-	return transport.Token{AccessToken: "refreshed-bearer", ExpiresAt: time.Unix(1<<40, 0)}, nil
+	return transport.Token{AccessToken: "refreshed-bearer", ExpiresAt: time.Now().Add(time.Hour)}, nil
 }
 func (*userWriteTokens) Invalidate(string) {}
 

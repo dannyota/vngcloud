@@ -163,7 +163,10 @@ success. A service may independently prove absence by complete, matched
 inventory or an explicit terminal state where permitted.
 
 Before a write, unproven absence refuses and sends no mutation. Proven absence
-of a required target returns `NotFound`. A confirmed-empty prerequisite can
+of a required target returns `NotFound`. A guard read whose only role is to
+report a missing target keeps today's `NotFound` (exit 4) for an unproven
+404, because no write follows it; fail closed applies where a 404 would
+settle a write, skip a guard, or let a write proceed. A confirmed-empty prerequisite can
 allow a create only under that operation's existing contract. During settlement
 of an accepted or possibly sent write, a proven 404 can settle, mean pending,
 or corroborate other evidence according to the operation. An unproven absence
@@ -318,7 +321,9 @@ A valid proof still completes a documented wait with exit 0.
 
 ## Evidence limits
 
-Owner decision: fail closed. The exit-code shifts above are accepted with
-this design because each one replaces a false success or false absence. Service
-evidence gaps remain implementation gates, including any route that lacks an
-authoritative bounded absence rule.
+Owner decision: fail closed where a 404 or redirect could make a write look
+done, skip a guard, or retarget a write; elsewhere keep today's results. The
+exit-code shifts above are accepted only for those paths, because each one
+replaces a false success or false absence. Service evidence gaps remain
+implementation gates, including any route that lacks an authoritative bounded
+absence rule.

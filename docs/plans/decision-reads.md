@@ -1,8 +1,16 @@
 # Decision reads implementation
 
-Implement the [decision reads design](../design/decision-reads.md) in order. Independent design review precedes code. Use sanitized wire fixtures and synthetic credentials. Each slice needs its focused tests, `make check`, independent review and required exact-commit CI before landing. Update affected wiki and release behavior in the slice that changes it. Keep routes without authoritative evidence fail-closed. Follow the existing [verification](../../instructions/testing.md) and [landing](../../instructions/workflow.md#landing-a-slice) gates for any separately authorized live evidence.
+Implement the [decision reads design](../design/decision-reads.md) in the batches below, in order. Each batch is one branch, one `make check`, one independent review, and one landing with exact-commit CI; the table rows give its focused tests and gates. Use sanitized wire fixtures and synthetic credentials. Update affected wiki pages in the batch that changes behavior and add its notes to the next release section; tag one release after the last batch. Keep routes without authoritative evidence fail-closed. Follow the existing [verification](../../instructions/testing.md) and [landing](../../instructions/workflow.md#landing-a-slice) gates for any separately authorized live evidence.
 
-| Slice | Changes | Focused test and gate |
+Owner scope decision: the core mechanisms, a read-only live evidence sweep, and the service paths that can falsely report a write as done. The remaining rows stay in the table as the backlog for later work.
+
+- [x] Shared observer: row 1.
+- [x] Core mechanisms: rows 2 to 5.
+- [ ] Evidence sweep: one read-only live run that records the 404 and absence body shapes (keys and kinds only) of every route the high-risk batch uses, on nonexistent IDs in the approved test project.
+- [ ] High-risk paths: delete and pending-create waits that settle on 404 (compute server and volume, vNetwork VPC/subnet/route table, VKS, vDB, GLB, vLB), compensating CLI deletes, and guarded paid writes (NAT, private endpoint, Synthetic quota). Rows 6, 7, 10, 11, 12, 16 and 22, limited to those paths.
+- [ ] Backlog: the other paths of rows 8, 9, 13 to 15, 17 to 21, 23 to 25, with the evidence each needs.
+
+| Row | Changes | Focused test and gate |
 |-|-|-|
 | 1 | Shared observer and exhaustion handling | Race 256/257 distinct credentials and both sides of the byte cap. Test duplicates, nested scopes, pre-dispatch refusal and overflow on a 401 resend. Gate on sentinel survival, accurate `NotSent`, and invalidation of previously retained projections. |
 | 2 | Decision mode and exact decoder | Test same- and foreign-origin 3xx, bypassed redirect hook, lone and nested case aliases, duplicate JSON and trailing data. Gate on sanitized success fixtures and ordinary read compatibility. |

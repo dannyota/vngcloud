@@ -309,6 +309,7 @@ func TestSyntheticQuotaCIEnvironmentOnlyAuth(t *testing.T) {
 	for _, command := range []string{"recover-synthetic-quota", "renew-synthetic-quota"} {
 		t.Run(command, func(t *testing.T) {
 			home := withCleanEnv(t)
+			futureDate := time.Now().UTC().AddDate(0, 1, 0).Format("2006-01-02")
 			for key, value := range map[string]string{"VNGCLOUD_CLIENT_ID": "ci-client-canary", "VNGCLOUD_CLIENT_SECRET": "ci-secret-canary", "VNGCLOUD_REGION": "hcm-3", "VNGCLOUD_PROJECT_ID": "ci-project"} {
 				t.Setenv(key, value)
 			}
@@ -330,7 +331,7 @@ func TestSyntheticQuotaCIEnvironmentOnlyAuth(t *testing.T) {
 						t.Error(err)
 					}
 					if command == "renew-synthetic-quota" {
-						raw = []byte(strings.ReplaceAll(strings.ReplaceAll(string(raw), "IN-TRASH", "ACTIVE"), "2026-10-25", "2500-12-01"))
+						raw = []byte(strings.ReplaceAll(strings.ReplaceAll(string(raw), "IN-TRASH", "ACTIVE"), "2026-10-25", futureDate))
 					}
 					_, _ = w.Write(raw)
 				case "/billing-api/v2/synthetic/quota-syn-1/quota-detail":
@@ -360,7 +361,7 @@ func TestSyntheticQuotaCIEnvironmentOnlyAuth(t *testing.T) {
 			if command == "recover-synthetic-quota" {
 				args = append(args, "--expected-quota-id", "quota-syn-1")
 			} else {
-				args = append(args, "--expected-end-time", "2500-12-01T21:43:00Z", "--max-days-left", "7")
+				args = append(args, "--expected-end-time", futureDate+"T21:43:00Z", "--max-days-left", "7")
 			}
 			var out, stderr bytes.Buffer
 			code := Main(context.Background(), args, strings.NewReader(""), &out, &stderr)

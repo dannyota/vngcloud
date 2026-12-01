@@ -571,7 +571,7 @@ func (p *ruleRefreshCredentials) Token(context.Context) (vngcloud.Token, error) 
 	if p.refreshed.Load() {
 		token = "synthetic-after-refresh"
 	}
-	return vngcloud.Token{AccessToken: token, ExpiresAt: time.Unix(4102444800, 0)}, nil
+	return vngcloud.Token{AccessToken: token, ExpiresAt: time.Now().Add(time.Hour)}, nil
 }
 
 func (p *ruleRefreshCredentials) Invalidate(string) { p.refreshed.Store(true) }

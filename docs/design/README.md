@@ -7,7 +7,7 @@ code starts. Decisions with lasting trade-offs also get an
 | Design | Status |
 |-|-|
 | [SDK and CLI](sdk-and-cli.md) | Approved |
-| [Decision reads](decision-reads.md) | Accepted |
+| [Decision reads](decision-reads.md) | Accepted. [Internal API](decision-reads-api.md) |
 | [CLI](cli.md) | Approved |
 | [CLI release binaries](release-binaries.md) | Proposed |
 | [Billing and pricing](billing.md) | Approved |

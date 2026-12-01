@@ -128,10 +128,16 @@ func CredentialLimitError(op string, err error) *APIError {
 
 //nolint:revive // Shared internal finalization primitive.
 func FinalizeSnapshot(op string, scopeErr error, sent bool, resultErr *error, clear func()) bool {
-	if !errors.Is(scopeErr, transport.ErrCredentialLimit) {
+	if !errors.Is(scopeErr, transport.ErrCredentialLimit) && !errors.Is(scopeErr, transport.ErrDecisionRevoked) {
 		return false
 	}
-	cause := transport.ErrCredentialLimit
+	var cause error
+	if errors.Is(scopeErr, transport.ErrCredentialLimit) {
+		cause = transport.ErrCredentialLimit
+	}
+	if errors.Is(scopeErr, transport.ErrDecisionRevoked) {
+		cause = errors.Join(cause, transport.ErrDecisionRevoked)
+	}
 	if sent {
 		cause = errors.Join(ErrNotSettled, cause)
 	}
@@ -159,7 +165,7 @@ func FinalizeCredentialScope(scope *transport.CredentialScope, op string, result
 	scope.WithFinalSnapshot(func(values, redactions []string, sent bool, scopeErr error) {
 		redactionValues = append(redactionValues, values...)
 		redactionValues = append(redactionValues, redactions...)
-		exhausted := errors.Is(scopeErr, transport.ErrCredentialLimit)
+		exhausted := errors.Is(scopeErr, transport.ErrCredentialLimit) || errors.Is(scopeErr, transport.ErrDecisionRevoked)
 		if output != nil {
 			output(values, sent, exhausted)
 		}

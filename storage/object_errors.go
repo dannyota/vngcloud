@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"unicode/utf8"
 
 	"danny.vn/vngcloud"
 	"danny.vn/vngcloud/internal/transport"
@@ -23,7 +22,7 @@ var (
 	// ErrObjectWriteUnconfirmed reports a write that may have reached storage.
 	ErrObjectWriteUnconfirmed = errors.New("storage: object write is unconfirmed; download and compare before retrying")
 	// ErrObjectDeleteUnconfirmed reports a deletion that may have reached storage.
-	ErrObjectDeleteUnconfirmed = errors.New("storage: object delete is unconfirmed; inspect the current key and version history before deciding whether to delete again")
+	ErrObjectDeleteUnconfirmed = transport.ErrObjectDeleteUnconfirmed
 )
 
 func unconfirmedObjectDelete(err error) error {
@@ -38,13 +37,7 @@ func unconfirmedObjectDelete(err error) error {
 }
 
 func (c *ObjectClient) filterObjectMetadata(value string, maxBytes int) string {
-	if maxBytes < 0 || len(value) > maxBytes || !utf8.ValidString(value) || objectHasControls(value) {
-		return ""
-	}
-	if transport.RedactErrorText(value, c.credentials.AccessKeyID.Reveal(), c.credentials.SecretAccessKey.Reveal()) != value {
-		return ""
-	}
-	return value
+	return transport.FilterObjectMetadata(value, maxBytes, c.credentials.AccessKeyID.Reveal(), c.credentials.SecretAccessKey.Reveal())
 }
 
 func objectAPIError(op string, status int, code string, cause error) *vngcloud.APIError {

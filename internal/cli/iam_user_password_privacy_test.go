@@ -27,7 +27,7 @@ func (s *iamReadTokens) Token(context.Context) (transport.Token, error) {
 	if s.calls > 1 {
 		value = "second-read-canary"
 	}
-	return transport.Token{AccessToken: value, ExpiresAt: time.Unix(1<<40, 0)}, nil
+	return transport.Token{AccessToken: value, ExpiresAt: time.Now().Add(time.Hour)}, nil
 }
 func (*iamReadTokens) Invalidate(string) {}
 
