@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"danny.vn/vngcloud/internal/core"
+	"danny.vn/vngcloud/internal/transport"
 )
 
 // sleepFunc waits for d or ctx's end, whichever comes first, returning
@@ -205,24 +206,20 @@ func (c *Client) waitServerRebooted(ctx context.Context, op, serverID string, se
 	return server, err
 }
 
-// waitServerDeleted is DeleteServer's post-delete wait unless NoWait is
-// set: it reads serverID with GetServer until that read reports NotFound or
-// Status DELETED (settled), or ERROR (failed); any other status keeps it
-// polling.
-func (c *Client) waitServerDeleted(ctx context.Context, op, serverID string) error {
+func (c *Client) waitServerDeleted(ctx context.Context, op, projectID, serverID string, lock *transport.TargetLock) error {
 	err := poll(ctx, c.now, c.sleep, serverDeleteBound,
 		func(ctx context.Context) (bool, error) {
-			out, err := c.GetServer(ctx, &GetServerInput{ServerID: serverID})
+			out, evidence, descriptor, err := c.readServerDeleteDecision(ctx, op, projectID, serverID, lock)
+			if proof := evidence.Absence(); proof != nil && proof.Matches(ctx, descriptor, transport.Absent) {
+				return true, nil
+			}
 			if err != nil {
-				if core.IsNotFound(err) {
-					return true, nil
-				}
 				return true, err
 			}
 			switch {
-			case isServerDeleted(out.Server.Status):
+			case isServerDeleted(out.Data.Status):
 				return true, nil
-			case isServerError(out.Server.Status):
+			case isServerError(out.Data.Status):
 				return true, fmt.Errorf("%w: %s: server %s is ERROR", ErrFailed, op, serverID)
 			default:
 				return false, nil

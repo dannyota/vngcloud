@@ -72,7 +72,7 @@ const loadbalancerCreateLoadBalancerNote = "Run quote-create-load-balancer first
 const loadbalancerDeleteLoadBalancerNote = "Reads the load balancer first: an unknown --load-balancer-id is " +
 	"NotFound, and one already DELETING is waited on rather than sent a second DELETE. Deleting a load " +
 	"balancer loses its address and its prepaid time for good; what happens to its listeners and pools, if " +
-	"any exist, is unverified live. Without --no-wait, waits up to 15 minutes for the load balancer to 404; " +
+	"any exist, is unverified live. Without --no-wait, waits up to 15 minutes for the load balancer to 404, counted only when the JSON message names it; any other 404 is NotSettled; " +
 	"ERROR during that wait is WriteFailed, and a timeout is NotSettled, but a rerun is always safe: this " +
 	"command reads first."
 
@@ -126,7 +126,10 @@ const loadbalancerUpdatePoolNote = "At least one field must be set, checked befo
 // makes before its own DELETE.
 const loadbalancerDeletePoolNote = "Lists listeners. Refuses before deletion when a pool a listener still names as its " +
 	"default pool (error code ResourceInUse), found by listing the load balancer's listeners; a policy that " +
-	"redirects to the pool is left to the server's own refusal, which this command maps the same way."
+	"redirects to the pool is left to the server's own refusal, which this command maps the same way. Without " +
+	"--no-wait, it waits until the load balancer's pool list omits the pool, the pool is not ERROR, and the " +
+	"load balancer is CREATED; any other reply is NotSettled. The DELETE is a guarded write that a caller change refuses. The first read of the load balancer " +
+	"fixes the project and is NotFound only for a proven 404; any other 404 sends nothing."
 
 // loadbalancerPoolMemberNote is shared by add-pool-member and
 // update-pool-member: both are read-merge writes over the pool's whole
@@ -199,7 +202,10 @@ const loadbalancerUpdateListenerNote = "At least one field must be set, checked 
 // --listener-id.
 const loadbalancerDeleteListenerNote = "Waits, within the pre-write bound, until the load balancer and the " +
 	"listener are both not busy (error code ResourceBusy, nothing sent, past that bound), then sends the " +
-	"DELETE."
+	"DELETE as a guarded write that a caller change refuses. The first read of the load balancer fixes the " +
+	"project and is NotFound only for a proven 404; any other 404 sends nothing. Without --no-wait, it waits " +
+	"until the load balancer's listener list omits the listener, the listener is not ERROR, and the load " +
+	"balancer is CREATED; any other reply is NotSettled."
 
 // loadbalancerCreatePolicyNote documents create-policy's Rules field and
 // its redirect guard: the flag table shows Rules as

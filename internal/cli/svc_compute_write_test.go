@@ -449,6 +449,7 @@ func TestComputeDeleteServerKeepsVolumesByDefaultAndPrintsThem(t *testing.T) {
 			case http.MethodGet:
 				if deleted {
 					w.WriteHeader(http.StatusNotFound)
+					_, _ = w.Write([]byte(`{"message":"` + strings.Repeat("x", 45) + ` server-1 not found"}`))
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")
@@ -467,7 +468,7 @@ func TestComputeDeleteServerKeepsVolumesByDefaultAndPrintsThem(t *testing.T) {
 		"/v2/proj-1/volumes/volume-1": jsonHandler(http.StatusOK,
 			`{"data":{"uuid":"volume-1","name":"data","status":"AVAILABLE"}}`),
 	})
-	root, stdout, stderr := newSvcRoot(t, fixture)
+	root, stdout, stderr := computeDecisionRoot(t, fixture)
 	root.SetArgs([]string{
 		"--region", "hcm-3", "--project-id", "proj-1", "--yes",
 		"compute", "delete-server", "--server-id", "server-1",
@@ -501,7 +502,7 @@ func TestComputeDeleteServerDeleteVolumesSendsDeleteAllVolume(t *testing.T) {
 		},
 		"/v2/proj-1/volumes/servers/server-1": jsonHandler(http.StatusOK, `{"data":[]}`),
 	})
-	root, stdout, stderr := newSvcRoot(t, fixture)
+	root, stdout, stderr := computeDecisionRoot(t, fixture)
 	root.SetArgs([]string{
 		"--region", "hcm-3", "--project-id", "proj-1", "--yes",
 		"compute", "delete-server", "--server-id", "server-1", "--delete-volumes", "--no-wait",

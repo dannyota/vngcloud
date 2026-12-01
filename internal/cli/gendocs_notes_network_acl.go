@@ -133,4 +133,7 @@ const networkDeleteSubnetNote = "Reads the subnet, its usage, and its VPC networ
 	"ACL in the subnet's own VPC still lists it; disassociate the subnet from that ACL first. Also refuses " +
 	"with error code InvalidInput if the subnet read names a VPC other than --vpc-id. After disassociating " +
 	"the subnet from a network ACL, wait about 30 seconds before deleting it, since this command cannot see " +
-	"the ACL's own busy window."
+	"the ACL's own busy window.\n\n" +
+	"If a listed ACL's own read fails with a 404 or 5xx, the command skips that ACL only when a complete " +
+	"re-list of the network ACLs omits it; otherwise it refuses before deletion with code InvalidResponse " +
+	"(exit 1); run it again."

@@ -326,7 +326,7 @@ func TestVolumeDeleteVolumeWithYesSendsDelete(t *testing.T) {
 			}
 		},
 	})
-	root, _, stderr := newSvcRoot(t, fixture)
+	root, _, stderr := computeDecisionRoot(t, fixture)
 	root.SetArgs([]string{
 		"--region", "hcm-3", "--project-id", "proj-1", "--yes",
 		"volume", "delete-volume", "--volume-id", "volume-1", "--no-wait",
@@ -352,7 +352,7 @@ func TestVolumeDeleteVolumeRefusesInUseWithNoDeleteRequest(t *testing.T) {
 			_, _ = w.Write([]byte(`{"data":{"uuid":"volume-1","name":"data","status":"IN-USE","serverId":"server-1"}}`))
 		},
 	})
-	root, _, stderr := newSvcRoot(t, fixture)
+	root, _, stderr := computeDecisionRoot(t, fixture)
 	root.SetArgs([]string{
 		"--region", "hcm-3", "--project-id", "proj-1", "--yes",
 		"volume", "delete-volume", "--volume-id", "volume-1",

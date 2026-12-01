@@ -127,7 +127,7 @@ const (
 // AbsenceRule describes route-specific absence evidence.
 type AbsenceRule struct {
 	Name  string
-	Match func(int, string, []byte) AbsenceMatch
+	Match func(int, string, []byte, DecisionTarget) AbsenceMatch
 }
 
 // AbsenceMatch describes the result of an absence classifier.
@@ -156,10 +156,11 @@ type DecisionRoute struct {
 	Policy                                       IdentityPolicy
 	ProjectNamespace                             routes.Product
 	Probes                                       []ProbeKind
-	EmptySuccess                                 []int
+	EmptySuccess, OpaqueSuccess                  []int
 	MaxPages, MaxRows                            int
 	NeedsGuard, Once, Idempotent, SideEffectFree bool
 	Absence                                      *AbsenceRule
+	Refusal                                      *RefusalRule
 	Create                                       *CreateRule
 }
 

@@ -42,8 +42,11 @@ The disk type, flavor, and subnet must be in the same zone. Use
 `network get-subnet` to find `ZoneID`, then `volume get-default-volume-type
 --zone-id <that zone>` to find the disk type.
 `DeleteCluster` reads the cluster named by exact ID, public or private, before
-sending one delete. A 404 after a successful preflight read confirms deletion.
-Deletion does not promise a refund. `NoWait` returns after acceptance,
+sending one delete. The preflight, the delete and the confirmation use one
+credential and send no cookies or redirects. A missing cluster is `NotFound` only
+for an empty 404 with no content type; any other preflight 404 refuses, sending
+nothing. Only that empty 404 under the same credential confirms deletion; any
+other 404, or a credential change, returns `vks.ErrNotSettled` with `Deleted` false. Deletion does not promise a refund. `NoWait` returns after acceptance,
 not completion. An uncertain outcome returns `vks.ErrNotSettled`; reconcile
 before retrying a write.
 

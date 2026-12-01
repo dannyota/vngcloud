@@ -28,9 +28,10 @@ const volumeCreateVolumeNote = "Orders nothing above --max-price, default 0: a b
 // --volume-id, with no hint of either.
 const volumeDeleteVolumeNote = "Destroys the volume's data; there is no undo. Refuses before deletion " +
 	"with error code VolumeInUse when a pre-delete read shows the volume attached to a server; detach it " +
-	"first. Without --no-wait, waits up to 5 minutes for the volume to reach 404 or DELETED; a timeout, or " +
-	"ERROR during that wait, is NotSettled or WriteFailed, but a rerun is always safe, since this command " +
-	"reads the volume first every time.\n\n" + vserverDriftNote
+	"first. A verified missing volume in the guard returns NotFound (exit 4); an unverified guard 404 or " +
+	"DELETE 404 returns InvalidResponse (exit 1). Without --no-wait, waits up to 5 minutes for a verified " +
+	"404 or DELETED; an unverified 404 or timeout returns NotSettled (exit 1), and ERROR returns WriteFailed. " +
+	"A vServer endpoint override is refused before any request.\n\n" + vserverDriftNote
 
 // computeDeleteServerNote documents delete-server's own volume disposition,
 // its wait bound, and that it destroys the server: the flag table shows
@@ -39,17 +40,13 @@ const volumeDeleteVolumeNote = "Destroys the volume's data; there is no undo. Re
 // only attached data volumes. DeletedVolumeIDs printed alongside a wait
 // error is only what the delete requested, not a confirmed deletion (see
 // DeleteServerOutput).
-const computeDeleteServerNote = "Destroys the server; there is no undo. Without --delete-volumes, every " +
-	"attached data volume stays and keeps being billed. The boot volume always goes with the server, with or " +
-	"without --delete-volumes. Without --no-wait, this command " +
-	"reads each kept volume back after the delete settles and prints the still-existing ones as KeptVolumeIDs, " +
-	"so nothing costing money goes unnoticed; with --no-wait, KeptVolumeIDs instead names every volume the " +
-	"server held before the delete, unconfirmed. With --delete-volumes, every attached volume is sent for " +
-	"deletion with the server, data included, and DeletedVolumeIDs names them; a timeout or ERROR during the " +
-	"wait below still prints DeletedVolumeIDs, but only as requested for deletion, not confirmed deleted. " +
-	"Without --no-wait, waits up to 10 minutes for the server to reach 404 or DELETED; a timeout, or ERROR " +
-	"during that wait, is NotSettled or WriteFailed, but a rerun is always safe, since this command reads the " +
-	"server first every time.\n\n" + vserverDriftNote
+const computeDeleteServerNote = "Destroys the server; there is no undo. Without --delete-volumes, attached " +
+	"data volumes remain billable and the boot volume is deleted with the server. After a settled delete, " +
+	"KeptVolumeIDs includes each data volume unless a verified 404 proves it absent; --no-wait lists the " +
+	"pre-delete volumes without confirmation. With --delete-volumes, DeletedVolumeIDs names volumes " +
+	"requested for deletion, not confirmed deleted. Without --no-wait, waits up to 10 minutes for a " +
+	"verified 404 or DELETED; an unverified 404 or timeout returns NotSettled (exit 1), and ERROR returns " +
+	"WriteFailed. A vServer endpoint override is refused before any request.\n\n" + vserverDriftNote
 
 // computeServerToggleWaitNote is the shared wait-and-repeat paragraph for
 // start-server, stop-server, and reboot-server: each reads the server

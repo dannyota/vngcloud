@@ -38,7 +38,7 @@ func (p *AbsenceProof) Matches(ctx context.Context, request DecisionRequest, kin
 	scope.mu.Lock()
 	defer scope.mu.Unlock()
 	saved := p.state.request
-	return !scope.decisionRevoked && !scope.exhausted && !scope.redactionFailed && ctx.Err() == nil && saved.Route == request.Route && saved.Method == request.Method && saved.URL == request.URL && saved.Missing == request.Missing && saved.AbsenceRule == request.AbsenceRule && reflect.DeepEqual(saved.Target, request.Target) && reflect.DeepEqual(saved.Selectors, request.Selectors) && reflect.DeepEqual(saved.SourceSlots, request.SourceSlots) && reflect.DeepEqual(saved.Sources, request.Sources) && reflect.DeepEqual(saved.ReplyFields, request.ReplyFields) && reflect.DeepEqual(saved.Schema, request.Schema) && saved.Guard == request.Guard
+	return !scope.decisionRevoked && !scope.exhausted && !scope.redactionFailed && ctx.Err() == nil && saved.Route == request.Route && saved.Method == request.Method && saved.URL == request.URL && saved.Missing == request.Missing && saved.AbsenceRule == request.AbsenceRule && reflect.DeepEqual(saved.Target, request.Target) && reflect.DeepEqual(saved.Selectors, request.Selectors) && reflect.DeepEqual(saved.SourceSlots, request.SourceSlots) && reflect.DeepEqual(saved.Sources, request.Sources) && reflect.DeepEqual(saved.ReplyFields, request.ReplyFields) && reflect.DeepEqual(saved.Schema, request.Schema) && saved.Guard == request.Guard && saved.Pin == request.Pin
 }
 
 // Absence returns the proof attached to an absence receipt.

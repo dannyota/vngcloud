@@ -38,6 +38,7 @@ type CredentialScope struct {
 	decisionReceiptSequence uint64
 	decisionSourceBytes     int
 	mutationSent            bool
+	mutationSends           int
 	captureForbidden        bool
 	redactions              []string
 	redactionSeen           map[string]struct{}
@@ -129,6 +130,7 @@ func (s *CredentialScope) RestoreMutationEvidence() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.mutationSent = true
+	s.mutationSends++
 }
 
 // RestoreBlockedMutation restores safe send and exhaustion evidence from a retained block.
@@ -136,6 +138,7 @@ func (s *CredentialScope) RestoreBlockedMutation() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.mutationSent = true
+	s.mutationSends++
 	s.exhausted = true
 }
 

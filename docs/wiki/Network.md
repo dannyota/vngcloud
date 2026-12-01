@@ -318,10 +318,10 @@ sends nothing and returns `network.ErrInUse` when `ListServersBySubnet`,
 subnet, or when a [network ACL still associates the
 subnet](Network-ACLs.md#subnet-associations): deleting a held subnet instead of
 disassociating it first can leave that ACL stuck for good, so this check fails
-closed on any error reading the account's ACLs. A repeat `DELETE` on an
-already-deleted subnet returns a 500, so after a 5xx or network error on the
-`DELETE`, `DeleteSubnet` lists the VPC's subnets: an absent subnet means the
-delete took effect. Without `NoWait`, it then waits for the subnet to leave that
+closed on any error reading the account's ACLs, and an ACL whose read fails with a 404 or 5xx
+is skipped only if a complete ACL re-list omits it (else `InvalidResponse`). A repeat `DELETE` on an already-deleted subnet returns a 500,
+so after a 5xx or network error on the `DELETE`, `DeleteSubnet` lists the VPC's subnets: an
+absent subnet means the delete took effect. Without `NoWait`, it then waits for the subnet to leave that
 list; see [Waits](#waits) below. Wait 30 seconds after disassociating a subnet
 from a network ACL before deleting it; see [Limitations](Limitations.md).
 
@@ -401,11 +401,11 @@ back to the fields the `PUT` itself sent.
 
 `CreateVPC` and `CreateSubnet` poll every 2 seconds for up to 3 minutes of
 elapsed time, tolerating a 404, until the resource reaches `"ACTIVE"`.
-`DeleteVPC` polls every 2 seconds for up to 3 minutes for a 404.
-`DeleteSubnet` polls every 2 seconds for up to 3 minutes for the subnet's
-absence from `ListSubnetsByVPC`, not for a 404 from `GetSubnet`, which
-stays stale for minutes after the delete. `EnableVPCPrivateDNS` polls every
-10 seconds for up to 10 minutes for `dnsStatus` `"ENABLED"`.
+`DeleteVPC` polls every 2 seconds for up to 3 minutes for a 404 whose body repeats the VPC ID in the
+project its pre-delete read bound; any other 404, a redirect or a credential change gives
+`network.ErrNotSettled`. `DeleteSubnet` polls every 2 seconds for up to 3 minutes for the subnet's
+absence from `ListSubnetsByVPC`, not for a 404 from `GetSubnet`, which stays stale for minutes after
+the delete. `EnableVPCPrivateDNS` polls every 10 seconds for up to 10 minutes for `dnsStatus` `"ENABLED"`.
 
 If a VPC or subnet reaches `"ERROR"` instead, the create or delete returns
 an error wrapping `network.ErrFailed`. Once any of these bounds runs out,

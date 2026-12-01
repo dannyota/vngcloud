@@ -63,7 +63,7 @@ vngcloud globalloadbalancer create-pool --load-balancer-id <glb-id> --name <name
 
 Kind: Write, destructive.
 
-Each child write requires an eligible region and package in the caller's catalogs; only hcm-3 is live-verified. Requires --yes. Step one of cleanup, then `delete-pool`, and `delete-load-balancer`. Deletes the sole listener of a Layer 4 load balancer after re-reading it and its pool; the pool and its member group stay, and the listener stops receiving traffic. `Deleted` is true only after the complete listener list omits the ID while its pool and the load balancer remain; a 404 or an `internal_error` on the exact read is consistent with that, and any other result keeps waiting. Deleting does not promise a refund. On NotSettled the partial output holds the IDs; inspect inventory and billing before another mutation.
+Each child write requires an eligible region and package in the caller's catalogs; only hcm-3 is live-verified. Requires --yes. Step one of cleanup, then `delete-pool`, and `delete-load-balancer`. Deletes the sole listener of a Layer 4 load balancer after re-reading it and its pool; the pool and its member group stay, and the listener stops receiving traffic. `Deleted` is true only after the complete listener list omits the ID while its pool and the load balancer remain; a 404 or 500 on the exact read adds nothing, and a detail that still returns the listener keeps waiting. Deleting does not promise a refund. On NotSettled the partial output holds the IDs; inspect inventory and billing before another mutation.
 
 | Flag | Type | Required |
 |-|-|-|
@@ -78,7 +78,7 @@ vngcloud globalloadbalancer delete-listener --load-balancer-id <glb-id> --listen
 
 Kind: Write, destructive.
 
-Requires --yes. Deletion is not a refund promise; later connection and traffic charges may apply. On NotSettled inspect inventory and billing before another mutation.
+Requires --yes. `Deleted` is true only when the detail read returns 404 with the exact `global_load_balancer_not_found` error body; a detail that still returns the load balancer keeps waiting, and any other reply ends as NotSettled. Deletion is not a refund promise; later connection and traffic charges may apply. On NotSettled inspect inventory and billing before another mutation.
 
 | Flag | Type | Required |
 |-|-|-|
@@ -92,7 +92,7 @@ vngcloud globalloadbalancer delete-load-balancer --load-balancer-id <load-balanc
 
 Kind: Write, destructive.
 
-Each child write requires an eligible region and package in the caller's catalogs; only hcm-3 is live-verified. Requires --yes. Step two of cleanup, after `delete-listener` and before `delete-load-balancer`. Deletes the pool together with its one private member group and backend row, never the vServer. Refuses, sending nothing, unless the pool is the load balancer's only pool, is ACTIVE with an ACTIVE health monitor, has no listener, and holds exactly one expected private group; member health (ONLINE, OFFLINE, HEALTHY or UNHEALTHY) is reported, not required. Delete the pool before its backend server: the command refuses while the API reports the backend row as not settled, such as CREATING. The API refuses to delete the last group on its own, so there is no command for it. `Deleted` is true only after the complete pool list omits the ID while the load balancer remains; a 404 or an `internal_error` on the exact read is consistent with that, and any other result keeps waiting. Deleting does not promise a refund. On NotSettled the partial output holds the IDs; inspect inventory and billing before another mutation.
+Each child write requires an eligible region and package in the caller's catalogs; only hcm-3 is live-verified. Requires --yes. Step two of cleanup, after `delete-listener` and before `delete-load-balancer`. Deletes the pool together with its one private member group and backend row, never the vServer. Refuses, sending nothing, unless the pool is the load balancer's only pool, is ACTIVE with an ACTIVE health monitor, has no listener, and holds exactly one expected private group; member health (ONLINE, OFFLINE, HEALTHY or UNHEALTHY) is reported, not required. Delete the pool before its backend server: the command refuses while the API reports the backend row as not settled, such as CREATING. The API refuses to delete the last group on its own, so there is no command for it. `Deleted` is true only after the complete pool list omits the ID while the load balancer remains; a 404 or 500 on the exact read adds nothing, a detail that still returns the pool keeps waiting, and the pool's group list must itself be valid and omit the group, since an error from it ends as NotSettled. Deleting does not promise a refund. On NotSettled the partial output holds the IDs; inspect inventory and billing before another mutation.
 
 | Flag | Type | Required |
 |-|-|-|

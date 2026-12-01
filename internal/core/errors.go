@@ -72,7 +72,7 @@ func (e *APIError) Error() string {
 	if msg == "" {
 		msg = "request failed"
 	}
-	if e.StatusCode == 0 {
+	if e.StatusCode == 0 && !transportOutcome(e.Err) {
 		if cause := networkFailureCause(e.Err); cause != "" {
 			msg += ": " + cause
 		}
@@ -84,6 +84,10 @@ func (e *APIError) Error() string {
 		msg = fmt.Sprintf("%s (status %d)", msg, e.StatusCode)
 	}
 	return msg
+}
+
+func transportOutcome(err error) bool {
+	return errors.Is(err, transport.ErrDecisionRevoked) || errors.Is(err, transport.ErrCredentialLimit) || errors.Is(err, ErrNotSettled)
 }
 
 func networkFailureCause(err error) string {

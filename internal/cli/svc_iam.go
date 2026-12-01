@@ -8,7 +8,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"danny.vn/vngcloud"
 	"danny.vn/vngcloud/iam"
 	"danny.vn/vngcloud/internal/transport"
 )
@@ -161,6 +160,7 @@ func createServiceAccountOp() Op[iam.Client] {
 }
 
 func callCreateServiceAccount(cmd *cobra.Command, client *iam.Client, ctx context.Context, in any) (any, error) {
+	ctx, _ = transport.WithCredentialScope(ctx)
 	out, err := client.CreateServiceAccount(ctx, in.(*iam.CreateServiceAccountInput))
 	path, _ := cmd.Flags().GetString(secretFileFlagName)
 	switch {
@@ -204,9 +204,11 @@ func writeServiceAccountSecretFile(client *iam.Client, ctx context.Context, out 
 		if serviceAccountID == "" {
 			return secretFileFailedError{msg: "could not write --secret-file; create identity and ownership are unproven; no cleanup was attempted; reconcile with list-service-accounts before any deletion"}
 		}
+		ctx, _ = transport.WithCredentialScope(ctx)
+		_ = transport.AddRedaction(ctx, out.ClientSecret.Reveal())
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), secretFileCleanupDeleteTimeout)
 		defer cancel()
-		if _, delErr := client.DeleteServiceAccount(cleanupCtx, cleanupInput); delErr != nil && !vngcloud.IsNotFound(delErr) {
+		if _, delErr := client.DeleteServiceAccount(cleanupCtx, cleanupInput); !serviceAccountCleanupDone(delErr) {
 			return secretFileFailedError{msg: "could not write --secret-file; cleanup could not be confirmed; reconcile ownership with list-service-accounts before any deletion"}
 		}
 		return secretFileFailedError{msg: "could not write --secret-file; the new service account was deleted"}

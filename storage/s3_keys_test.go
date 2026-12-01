@@ -467,3 +467,29 @@ func TestDeleteS3KeyKeepsRetries(t *testing.T) {
 		t.Fatalf("%d DELETEs, want 2", deletes.Load())
 	}
 }
+
+func TestDeleteS3KeyRefusesRedirect(t *testing.T) {
+	for _, status := range []int{http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			var other atomic.Int32
+			c := newTestClient(t, serve(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case keysPath + "/key-1":
+					w.Header().Set("Location", keysPath+"/key-2")
+					w.WriteHeader(status)
+				case keysPath + "/key-2":
+					other.Add(1)
+					testutil.WriteFixture(t, w, fixtures+"delete_s3_key.json")
+				default:
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+				}
+			}))
+			if _, err := c.DeleteS3Key(context.Background(), &DeleteS3KeyInput{ProjectID: "proj-1", UserKeyID: "key-1"}); err == nil {
+				t.Fatal("a redirected delete was accepted")
+			}
+			if other.Load() != 0 {
+				t.Fatalf("redirect target requested %d times, want 0", other.Load())
+			}
+		})
+	}
+}

@@ -241,12 +241,14 @@ the delete settles, since deleting a server should never silently lose
 data on volumes still costing money; pass `DeleteVolumes` to delete them
 with the server (see
 [CLI-Compute](CLI-Compute.md) for the matching CLI command). `DELETE`
-keeps the transport's normal retries. Unless `NoWait` is set,
+keeps the transport's normal retries; a DELETE whose only send got 401
+is `Unauthorized` (exit 3). Unless `NoWait` is set,
 `DeleteServer` then waits up to 10 minutes, polling every 5 seconds, for
-the server to be gone; `ERROR` wraps
-`compute.ErrFailed`, and the bound running out wraps
-`compute.ErrNotSettled`. A rerun is always safe, since `DeleteServer`
-always reads first.
+a verified 404 or `DELETED` status. An unverified 404 wraps
+`compute.ErrNotSettled` (CLI exit 1), as does a timeout; `ERROR` wraps
+`compute.ErrFailed`. A volume stays in `KeptVolumeIDs` unless its absence is
+verified. A vServer endpoint override is refused before any request. A rerun
+reads the server first.
 
 ## Floating IP create
 

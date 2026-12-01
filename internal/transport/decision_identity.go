@@ -74,6 +74,9 @@ func (c *Client) ResolveDecisionIdentity(ctx context.Context, req Request) (Veri
 		if bearer == "" {
 			return VerifiedIdentity{}, DecisionEvidence{}, decisionFailure(req, 0)
 		}
+		if err := c.checkPinnedBearer(scope, req, bearer); err != nil {
+			return VerifiedIdentity{}, DecisionEvidence{}, err
+		}
 		if err := req.observeSelectedBearer(ctx, bearer); err != nil {
 			return VerifiedIdentity{}, DecisionEvidence{}, err
 		}
@@ -173,4 +176,22 @@ func (c *Client) verifyDecisionIdentity(ctx context.Context, req Request, row De
 	}
 	scope.decisionIdentities[key] = decisionIdentityResult{identity: identity, evidence: evidence}
 	return identity, evidence, nil
+}
+
+func (c *Client) checkPinnedBearer(scope *CredentialScope, req Request, bearer string) error {
+	for _, lock := range []*TargetLock{req.Decision.Pin, req.Decision.Guard} {
+		if lock == nil {
+			continue
+		}
+		if lock.state == nil || lock.state.scope != scope || lock.state.credential == "" {
+			return decisionFailure(req, 0)
+		}
+		if lock.state.credential != bearer {
+			scope.mu.Lock()
+			scope.decisionRevoked = true
+			scope.mu.Unlock()
+			return &APIError{Operation: req.Operation, Code: "InvalidResponse", Message: "decision identity revoked", Err: ErrDecisionRevoked}
+		}
+	}
+	return nil
 }

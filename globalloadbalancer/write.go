@@ -12,6 +12,7 @@ import (
 	"danny.vn/vngcloud"
 	"danny.vn/vngcloud/internal/core"
 	"danny.vn/vngcloud/internal/endpoints"
+	"danny.vn/vngcloud/internal/jsonresponse"
 	"danny.vn/vngcloud/internal/routes"
 	"danny.vn/vngcloud/internal/transport"
 )
@@ -122,7 +123,14 @@ func (c *Client) CreateLoadBalancer(ctx context.Context, in *CreateLoadBalancerI
 
 // DeleteLoadBalancer deletes one load balancer and confirms its absence.
 func (c *Client) DeleteLoadBalancer(ctx context.Context, in *DeleteLoadBalancerInput) (settlementResult *DeleteLoadBalancerOutput, settlementErr error) {
-	defer func() { settlementErr = settlementContext("globalloadbalancer.DeleteLoadBalancer", settlementErr) }()
+	const op = "globalloadbalancer.DeleteLoadBalancer"
+	return core.Scoped(ctx, op, core.WriteScope, func(ctx context.Context) (*DeleteLoadBalancerOutput, error) {
+		out, err := c.deleteLoadBalancer(ctx, in)
+		return out, settlementContext(op, err)
+	})
+}
+
+func (c *Client) deleteLoadBalancer(ctx context.Context, in *DeleteLoadBalancerInput) (*DeleteLoadBalancerOutput, error) {
 	const op = "globalloadbalancer.DeleteLoadBalancer"
 	if err := core.CheckRequired(op, in); err != nil {
 		return nil, err
@@ -133,7 +141,8 @@ func (c *Client) DeleteLoadBalancer(ctx context.Context, in *DeleteLoadBalancerI
 	if err := c.writeProvenance(); err != nil {
 		return nil, err
 	}
-	got, err := c.writeDetail(ctx, in.LoadBalancerID)
+	var got wireGLB
+	preflight, err := c.decide(ctx, op, readSpec{route: core.DecisionGLBGet, resource: in.LoadBalancerID, schema: jsonresponse.ExactSchema{Required: []string{"id"}, Open: true}, absence: core.GLBParentAbsenceRule}, c.glbChildURL(in.LoadBalancerID), &got)
 	if err != nil {
 		return nil, err
 	}
@@ -141,20 +150,19 @@ func (c *Client) DeleteLoadBalancer(ctx context.Context, in *DeleteLoadBalancerI
 		return nil, fmt.Errorf("%w: preflight resource is not eligible for deletion", core.ErrInvalidInput)
 	}
 	out := &DeleteLoadBalancerOutput{LoadBalancerID: in.LoadBalancerID}
-	notSent := false
-	var sentCredentials []string
-	err = c.c.DoJSON(ctx, transport.Request{Operation: op, Method: http.MethodDelete, URL: c.glbURL([]string{"global-load-balancers", in.LoadBalancerID}, nil), OK: []int{200, 202}, Once: true, NoRedirect: true, Sensitive: true, KeepObservedStatus: true, NotSent: &notSent, SentCredentials: &sentCredentials}, nil)
+	lock, notSent, err := c.guardedDelete(ctx, op, deleteTarget{route: core.DecisionGLBDelete, resource: in.LoadBalancerID, url: c.glbChildURL(in.LoadBalancerID)}, preflight)
 	if err != nil {
 		if definitiveWriteError(err, notSent) {
-			return nil, sanitizeCreateError(err, nil, sentCredentials)
+			return nil, deleteFailure(op, err)
 		}
 		return out, fmt.Errorf("%w: delete request unconfirmed", ErrNotSettled)
 	}
 	wait, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	for {
-		current, err := c.writeDetail(wait, in.LoadBalancerID)
-		if core.IsNotFound(err) {
+		var current wireGLB
+		_, err := c.decide(wait, op, readSpec{route: core.DecisionGLBGet, resource: in.LoadBalancerID, schema: jsonresponse.ExactSchema{Required: []string{"id"}, Open: true}, absence: core.GLBParentAbsenceRule, lock: lock}, c.glbChildURL(in.LoadBalancerID), &current)
+		if errors.Is(err, core.ErrNotFound) {
 			out.Deleted = true
 			return out, nil
 		}

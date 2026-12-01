@@ -6,9 +6,16 @@ Owner scope decision: the core mechanisms, a read-only live evidence sweep, and 
 
 - [x] Shared observer: row 1.
 - [x] Core mechanisms: rows 2 to 5.
-- [ ] Evidence sweep: one read-only live run that records the 404 and absence body shapes (keys and kinds only) of every route the high-risk batch uses, on nonexistent IDs in the approved test project.
-- [ ] High-risk paths: delete and pending-create waits that settle on 404 (compute server and volume, vNetwork VPC/subnet/route table, VKS, vDB, GLB, vLB), compensating CLI deletes, and guarded paid writes (NAT, private endpoint, Synthetic quota). Rows 6, 7, 10, 11, 12, 16 and 22, limited to those paths.
-- [ ] Backlog: the other paths of rows 8, 9, 13 to 15, 17 to 21, 23 to 25, with the evidence each needs.
+- [x] Evidence sweep: one read-only live run that records the 404 and absence body shapes (keys and kinds only) of every route the high-risk batch uses, on nonexistent IDs in the approved test project.
+- [x] High-risk paths: delete and pending-create waits that settle on 404 (compute server and volume, vNetwork VPC/subnet/route table, VKS, vDB, GLB, vLB), compensating CLI deletes, and guarded paid writes (NAT, private endpoint, Synthetic quota). Rows 6, 7, 10, 11, 12, 16 and 22, limited to those paths.
+- [x] Guarded paid writes: NAT and private endpoint guards and waits already decide absence from complete scoped inventory; monitor quota deletes now confirm only on the exact `Not found {kind} quota` reply read without redirects.
+- [ ] Backlog: the other paths of rows 8, 9, 13 to 15, 17 to 21, 23 to 25, with the evidence each needs, and these paths the high-risk batch left fail-closed:
+  - Bind created IDs and discovered project provenance in the compute and volume pending-create waits (row 6).
+  - Read IAM service-account absence as a typed `NOT_FOUND_SA` result; the SDK withholds IAM error bodies, so CLI cleanup reports any 404 as unconfirmed (row 17).
+  - Bind the GLB preflights and guards (GL-02, GL-12, GL-14) and their DELETE writes with a target lock and bound sources.
+  - Bind the VKS cluster DELETE with a target lock and declared empty success.
+  - Move the vLB create and resize waits, the remaining vLB child waits, and the vLB guard reads to decision reads; vLB listener and pool 404s under a present load balancer are unobserved.
+  - Move the NAT, private endpoint, and monitor quota guard reads to decision mode with target locks.
 
 | Row | Changes | Focused test and gate |
 |-|-|-|

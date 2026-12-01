@@ -2,8 +2,6 @@ package loadbalancer
 
 import (
 	"context"
-	"fmt"
-	"net/http"
 	"time"
 
 	"danny.vn/vngcloud/internal/core"
@@ -40,7 +38,8 @@ type DeleteLoadBalancerOutput struct{}
 // retry that finds the load balancer already gone returns core.ErrNotFound.
 //
 // Without NoWait, DeleteLoadBalancer then waits up to 15 minutes, polling
-// every 10 seconds, for GetLoadBalancer to return 404. If a read shows
+// every 10 seconds, for a 404 whose JSON message names the load balancer;
+// any other 404 ends the wait as ErrNotSettled. If a read shows
 // lbStatusError instead, the returned error wraps ErrFailed; if the bound
 // runs out, or a read or a sleep fails, such as from a canceled ctx, it
 // wraps ErrNotSettled, whose message says a rerun is safe: DeleteLoadBalancer
@@ -55,76 +54,41 @@ func (c *Client) DeleteLoadBalancer(ctx context.Context, in *DeleteLoadBalancerI
 	if err := core.CheckPathID(op, "LoadBalancerID", in.LoadBalancerID); err != nil {
 		return nil, err
 	}
+	return core.Scoped(ctx, op, core.WriteScope, func(ctx context.Context) (*DeleteLoadBalancerOutput, error) {
+		return c.deleteLoadBalancer(ctx, op, in)
+	})
+}
 
+func (c *Client) deleteLoadBalancer(ctx context.Context, op string, in *DeleteLoadBalancerInput) (*DeleteLoadBalancerOutput, error) {
 	unlock, err := c.lockLoadBalancer(ctx, in.LoadBalancerID)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
 
-	current, err := c.GetLoadBalancer(ctx, &GetLoadBalancerInput{LoadBalancerID: in.LoadBalancerID})
+	project, err := c.decisionProjectID(ctx)
 	if err != nil {
 		return nil, err
 	}
-
-	if current.LoadBalancer.ProgressStatus != lbStatusDeleting {
-		projectID, err := c.c.RequireProjectID(ctx)
+	d := c.newDecisionTarget(op, project, in.LoadBalancerID, "", "")
+	status, evidence, err := d.loadBalancer(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if status != lbStatusDeleting {
+		write, err := d.bind(ctx, core.DecisionLoadBalancerDelete, d.deleteURL(), []transport.DecisionEvidence{evidence})
 		if err != nil {
 			return nil, err
 		}
-		req := transport.Request{
-			Operation: op,
-			Method:    http.MethodDelete,
-			URL:       c.lbURL([]string{projectID, "loadBalancers", in.LoadBalancerID}, nil),
-			OK:        httpStatusOKWrite,
-		}
-		if err := c.c.DoJSON(ctx, req, nil); err != nil {
+		if err := d.send(ctx, write); err != nil {
 			return nil, err
 		}
 	}
-
 	if in.NoWait {
 		return &DeleteLoadBalancerOutput{}, nil
 	}
-	if err := c.waitLoadBalancerDeleted(ctx, op, in.LoadBalancerID, current.LoadBalancer.ProgressStatus == lbStatusError); err != nil {
+	if err := d.waitLoadBalancerDeleted(ctx, status == lbStatusError); err != nil {
 		return &DeleteLoadBalancerOutput{}, err
 	}
 	return &DeleteLoadBalancerOutput{}, nil
-}
-
-// waitLoadBalancerDeleted is DeleteLoadBalancer's post-delete wait unless
-// NoWait is set: it reads id with GetLoadBalancer until that read reports
-// core.ErrNotFound (settled) or the load balancer's ProgressStatus is
-// lbStatusError (failed); any other status, or any other read outcome,
-// keeps it polling. When wasError is true, the load balancer was already
-// ERROR before the delete (for example it ended ERROR on create), so ERROR
-// reads are not a failure and keep it polling until 404 or the bound.
-//
-// ERROR stops the wait at once rather than being polled through to the
-// bound: the design's wait table names it as a delete's own failed status,
-// the same as a create's or a resize's, with no note that it can still
-// resolve to 404 on its own. Whether that holds, and what the real failed
-// status is, is unverified until the live check; until then this follows
-// the table as written rather than assuming ERROR here is transient.
-func (c *Client) waitLoadBalancerDeleted(ctx context.Context, op, id string, wasError bool) error {
-	err := poll(ctx, c.now, c.sleep, 0, lbDeletePollInterval, lbDeleteBound,
-		func(ctx context.Context) (bool, error) {
-			out, err := c.GetLoadBalancer(ctx, &GetLoadBalancerInput{LoadBalancerID: id})
-			if err != nil {
-				if core.IsNotFound(err) {
-					return true, nil
-				}
-				return true, err
-			}
-			if out.LoadBalancer.ProgressStatus == lbStatusError && !wasError {
-				return true, fmt.Errorf("%w: %s: load balancer %s is ERROR", ErrFailed, op, id)
-			}
-			return false, nil
-		},
-		func() error {
-			return fmt.Errorf("%w: %s: load balancer %s did not reach 404 within %s; delete was sent and a rerun is safe",
-				ErrNotSettled, op, id, lbDeleteBound)
-		},
-	)
-	return wrapNotSettled(op, "load balancer "+id, err)
 }

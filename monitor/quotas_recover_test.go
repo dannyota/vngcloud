@@ -23,7 +23,7 @@ func TestRecoverSyntheticQuotaOnceOutcomes(t *testing.T) {
 				return testutil.FixtureBody(t, "../testdata/monitor/GetSyntheticQuotaInTrash.json")
 			}}
 			handler := reads.handler(t)
-			c := New(testutil.NewRetryConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			c := New(newQuotaConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/billing-api/v2/trash/synthetic/quota" {
 					sends.Add(1)
 					raw, _ := io.ReadAll(r.Body)

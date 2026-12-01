@@ -31,7 +31,7 @@ func TestSyntheticDeleteSingleSend(t *testing.T) {
 		t.Run(strconv.Itoa(status), func(t *testing.T) {
 			var sends atomic.Int32
 			settled := false
-			c := New(testutil.NewRetryConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			c := New(newQuotaConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case r.Method == http.MethodDelete && r.URL.Path == "/billing-api/v1/synthetic/quota":
 					sends.Add(1)
@@ -81,13 +81,13 @@ func TestSyntheticDeleteSingleSend(t *testing.T) {
 				if err != nil || out.Stage != "settled" {
 					t.Fatalf("out=%+v err=%v", out, err)
 				}
-			case status >= 400 && status < 500:
+			case status >= 400 && status < 500 && status != 404:
 				var api *core.APIError
 				if !errors.As(err, &api) || api.StatusCode != status || out.Stage != "prepared" || c.quotaAttempts["synthetic"] != nil {
 					t.Fatalf("out=%+v err=%v", out, err)
 				}
 			default:
-				if !errors.Is(err, core.ErrNotSettled) || out.Stage != "sent" {
+				if !errors.Is(err, core.ErrNotSettled) || out.Stage != "sent" || errors.Is(err, core.ErrNotFound) {
 					t.Fatalf("out=%+v err=%v", out, err)
 				}
 				in.ExpectedQuotaID = "other"
@@ -111,7 +111,7 @@ func TestSyntheticDeleteGuardsAndExactAbsence(t *testing.T) {
 	for _, mode := range []string{"expired", "id", "package-change", "expiry-change", "poc", "auto-renew", "status", "unknown-status", "detail-404", "false-absence", "exact-absence"} {
 		t.Run(mode, func(t *testing.T) {
 			var sends, reads atomic.Int32
-			c := New(testutil.NewRetryConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			c := New(newQuotaConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodDelete {
 					sends.Add(1)
 					w.WriteHeader(204)
@@ -194,7 +194,7 @@ func TestSyntheticDeleteGuardsAndExactAbsence(t *testing.T) {
 
 func TestSyntheticDeleteSettlementBound(t *testing.T) {
 	var sends, details atomic.Int32
-	c := New(testutil.NewRetryConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := New(newQuotaConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodDelete:
 			sends.Add(1)
@@ -229,7 +229,7 @@ func TestSyntheticDeleteFullFinalSnapshot(t *testing.T) {
 	for _, field := range []string{"id", "packageId", "endTime", "autoRenew", "poc", "status", "api"} {
 		t.Run(field, func(t *testing.T) {
 			var reads, sends atomic.Int32
-			c := New(testutil.NewRetryConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			c := New(newQuotaConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodDelete {
 					sends.Add(1)
 					w.WriteHeader(204)

@@ -2,6 +2,8 @@ package endpoints
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -98,6 +100,11 @@ type Set struct {
 	Database      string
 }
 
+var vksEndpoints = map[string]string{
+	"hcm-3": "https://vks.console.greennode.ai/vks-api/",
+	"han-1": "https://vks-han-1.console.greennode.ai/vks-api/",
+}
+
 var backupCenterEndpoints = map[string]string{
 	"hcm-3": "https://hcm-3.api.vngcloud.vn/vbackup-gateway/",
 	"han-1": "https://han-1.api.vngcloud.vn/vbackup-gateway/",
@@ -132,12 +139,7 @@ func ResolveIAMUser(region string, overrides Overrides) Set {
 		BackupCenter:  backupCenterEndpoints[region],
 		Database:      "https://vdb.console.greennode.ai/vdb/",
 	}
-	switch region {
-	case "hcm-3":
-		set.VKS = "https://vks.console.greennode.ai/vks-api/"
-	case "han-1":
-		set.VKS = "https://vks-han-1.console.greennode.ai/vks-api/"
-	}
+	set.VKS = vksEndpoints[region]
 	if overrides.VKS != "" {
 		set.VKS = overrides.VKS
 	}
@@ -261,6 +263,17 @@ func VServerBackup(region string) string {
 var vServerBackupEndpoints = map[string]string{
 	"hcm-3": "https://hcm-3.console.greennode.ai/vserver/vbackup-gateway/",
 	"han-1": "https://han-1.console.greennode.ai/vserver/vbackup-gateway/",
+}
+
+// KnownRegions returns the regions with a mapped gateway, in sorted order.
+func KnownRegions() []string {
+	regions := make(map[string]bool)
+	for _, table := range []map[string]string{vksEndpoints, backupCenterEndpoints, vServerBackupEndpoints} {
+		for region := range table {
+			regions[region] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(regions))
 }
 
 // ValidRegion reports whether region is a lowercase DNS label.

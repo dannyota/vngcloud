@@ -38,7 +38,7 @@ func TestNotificationQuotaCreateExhaustsAtConfirmation(t *testing.T) {
 		_, _ = scope.Observe(strings.Repeat("x", (1<<20)+1))
 		return emailSnapshot(t, "ACTIVE", "p")
 	}
-	c := New(testutil.NewRetryConfig(t, s.handler(t)))
+	c := New(newQuotaConfig(t, s.handler(t)))
 	emailFakeClock(c)
 	out, err := c.CreateNotificationQuota(ctx, &CreateNotificationQuotaInput{Kind: "Email"})
 	var api *core.APIError
@@ -50,7 +50,7 @@ func TestNotificationQuotaCreateExhaustsAtConfirmation(t *testing.T) {
 func TestSyntheticDeleteExhaustsAtConfirmation(t *testing.T) {
 	ctx, scope := transport.WithCredentialScope(context.Background())
 	var sends atomic.Int32
-	c := New(testutil.NewRetryConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := New(newQuotaConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodDelete && r.URL.Path == "/billing-api/v1/synthetic/quota":
 			sends.Add(1)
@@ -116,7 +116,7 @@ func TestQuotaLifecycleExhaustsAtConfirmation(t *testing.T) {
 					w.WriteHeader(http.StatusOK)
 				}
 			}
-			c := New(testutil.NewRetryConfig(t, s.handler(t)))
+			c := New(newQuotaConfig(t, s.handler(t)))
 			emailFakeClock(c)
 			cleared, err := tt.call(c, ctx)
 			var api *core.APIError

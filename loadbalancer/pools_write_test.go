@@ -597,21 +597,29 @@ func TestUpdatePoolBusyPreWriteBoundExceeded(t *testing.T) {
 // --- DeletePool ---
 
 func TestDeletePoolInUseByListenerSendsNothing(t *testing.T) {
-	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == poolLBPath+"/listeners" {
+	var deletes atomic.Int32
+	c := newDecisionTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == poolLBPath+"/listeners":
 			_, _ = w.Write([]byte(`{"data":[{"uuid":"listener-1","defaultPoolId":"pool-1"}]}`))
-			return
+		case r.Method == http.MethodGet && r.URL.Path == poolLBPath:
+			poolLBHandler(w, r)
+		case r.Method == http.MethodGet && r.URL.Path == poolPath:
+			_, _ = fmt.Fprintf(w, `{"data":{"uuid":%q,"progressStatus":%q}}`, poolTestPoolID, lbStatusCreated)
+		case r.Method == http.MethodDelete:
+			deletes.Add(1)
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 		}
-		t.Fatal("handler should only list listeners")
 	}))
 	_, err := c.DeletePool(context.Background(), &DeletePoolInput{LoadBalancerID: poolTestLBID, PoolID: poolTestPoolID})
-	if !errors.Is(err, ErrInUse) {
-		t.Fatalf("err = %v, want ErrInUse", err)
+	if !errors.Is(err, ErrInUse) || deletes.Load() != 0 {
+		t.Fatalf("err = %v deletes = %d, want ErrInUse and no DELETE", err, deletes.Load())
 	}
 }
 
 func TestDeletePoolServerInUseRefusalWraps(t *testing.T) {
-	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := newDecisionTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == poolLBPath+"/listeners":
 			_, _ = w.Write([]byte(`{"data":[]}`))
@@ -635,22 +643,19 @@ func TestDeletePoolServerInUseRefusalWraps(t *testing.T) {
 }
 
 func TestDeletePoolSuccess(t *testing.T) {
-	var getCalls atomic.Int32
-	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var deleted atomic.Int32
+	c := newDecisionTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == poolLBPath+"/listeners":
 			_, _ = w.Write([]byte(`{"data":[]}`))
 		case r.Method == http.MethodGet && r.URL.Path == poolLBPath:
 			poolLBHandler(w, r)
+		case r.Method == http.MethodGet && r.URL.Path == poolLBPath+"/pools" && deleted.Load() > 0:
+			_, _ = w.Write([]byte(`{"data":[{"uuid":"pool-other","progressStatus":"CREATED"}]}`))
 		case r.Method == http.MethodGet && r.URL.Path == poolPath:
-			n := getCalls.Add(1)
-			if n == 1 {
-				_, _ = fmt.Fprintf(w, `{"data":{"uuid":%q,"progressStatus":%q}}`, poolTestPoolID, lbStatusCreated)
-				return
-			}
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(`{"message":"cannot get pool with id ` + poolTestPoolID + `"}`))
+			_, _ = fmt.Fprintf(w, `{"data":{"uuid":%q,"progressStatus":%q}}`, poolTestPoolID, lbStatusCreated)
 		case r.Method == http.MethodDelete:
+			deleted.Add(1)
 			w.WriteHeader(http.StatusAccepted)
 		default:
 			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
@@ -663,24 +668,34 @@ func TestDeletePoolSuccess(t *testing.T) {
 	}
 }
 
+func TestDeletePoolConfirmationNeedsAnOmittingList(t *testing.T) {
+	for _, tc := range childDeleteCases(poolTestPoolID) {
+		t.Run(tc.name, func(t *testing.T) {
+			runChildDeleteCase(t, tc, childDeleteTarget{
+				kind: "pool", lbPath: poolLBPath, childPath: poolPath, childID: poolTestPoolID,
+				call: func(c *Client) error {
+					_, err := c.DeletePool(context.Background(), &DeletePoolInput{LoadBalancerID: poolTestLBID, PoolID: poolTestPoolID})
+					return err
+				},
+			})
+		})
+	}
+}
+
 // TestDeletePoolBusyRefusalResendsOnce checks that a busy refusal on the
 // DELETE itself, a race after the pre-write wait passed, is followed by one
 // more wait and exactly one more send.
 func TestDeletePoolBusyRefusalResendsOnce(t *testing.T) {
-	var deleteCalls, getCalls atomic.Int32
-	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var deleteCalls atomic.Int32
+	c := newDecisionTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == poolLBPath+"/listeners":
 			_, _ = w.Write([]byte(`{"data":[]}`))
 		case r.Method == http.MethodGet && r.URL.Path == poolLBPath:
 			poolLBHandler(w, r)
+		case r.Method == http.MethodGet && r.URL.Path == poolLBPath+"/pools":
+			_, _ = w.Write([]byte(`{"data":[]}`))
 		case r.Method == http.MethodGet && r.URL.Path == poolPath:
-			n := getCalls.Add(1)
-			if n >= 3 {
-				w.WriteHeader(http.StatusNotFound)
-				_, _ = w.Write([]byte(`{"message":"cannot get pool with id ` + poolTestPoolID + `"}`))
-				return
-			}
 			_, _ = fmt.Fprintf(w, `{"data":{"uuid":%q,"progressStatus":%q}}`, poolTestPoolID, lbStatusCreated)
 		case r.Method == http.MethodDelete:
 			if deleteCalls.Add(1) == 1 {

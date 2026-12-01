@@ -19,6 +19,11 @@ import (
 
 func lifecycleProfileConfig(t *testing.T, server *httptest.Server, value string) vngcloud.Config {
 	t.Helper()
+	return lifecycleProfileConfigWith(t, server.Client(), value, vngcloud.WithEndpointOverrides(vngcloud.EndpointOverrides{Monitor: server.URL}))
+}
+
+func lifecycleProfileConfigWith(t *testing.T, client *http.Client, value string, extra ...vngcloud.LoadOption) vngcloud.Config {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "config")
 	if err := os.WriteFile(path, []byte("[default]\nregion = hcm-3\nread_only = "+value+"\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -27,14 +32,14 @@ func lifecycleProfileConfig(t *testing.T, server *httptest.Server, value string)
 	if err := os.WriteFile(credentialsPath, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := vngcloud.LoadConfig(context.Background(),
+	options := append([]vngcloud.LoadOption{
 		vngcloud.WithProfile("default"),
 		vngcloud.WithConfigFile(path),
 		vngcloud.WithSharedCredentialsFile(credentialsPath),
 		vngcloud.WithStaticToken("synthetic-token"),
-		vngcloud.WithHTTPClient(server.Client()),
-		vngcloud.WithRetry(3, time.Millisecond),
-		vngcloud.WithEndpointOverrides(vngcloud.EndpointOverrides{Monitor: server.URL}))
+		vngcloud.WithHTTPClient(client),
+		vngcloud.WithRetry(3, time.Millisecond)}, extra...)
+	cfg, err := vngcloud.LoadConfig(context.Background(), options...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,12 +110,11 @@ func TestLifecycleProfileReadOnlyValues(t *testing.T) {
 				}}
 				var requests atomic.Int32
 				handler := s.handler(t)
-				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				client := testutil.DecisionHTTPClient(t, "project-1", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					requests.Add(1)
 					handler(w, r)
 				}))
-				defer server.Close()
-				c := New(lifecycleProfileConfig(t, server, value.value))
+				c := New(lifecycleProfileConfigWith(t, client, value.value))
 				emailFakeClock(c)
 				out, err := lifecycleCall(c, method.kind, method.delete)
 				if value.on || value.invalid {

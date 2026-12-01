@@ -345,7 +345,7 @@ func TestSyntheticReconciliationCallerOperation(t *testing.T) {
 				t.Run(origin+"-to-"+caller+map[bool]string{false: "/response", true: "/disconnect"}[unknown], func(t *testing.T) {
 					var sends, quotes, denied atomic.Int32
 					failRead := false
-					c := New(testutil.NewRetryConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					c := New(newQuotaConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 						switch {
 						case r.Method == http.MethodDelete || r.Method == http.MethodPost && (r.URL.Path == "/billing-api/v2/synthetic/quota" || r.URL.Path == "/billing-api/v2/synthetic/quota/extend-time" || r.URL.Path == "/billing-api/v2/trash/synthetic/quota"):
 							expected := "/billing-api/v2/synthetic/quota/extend-time"

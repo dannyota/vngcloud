@@ -75,7 +75,7 @@ func TestReviewCreateErrorIsTerminal(t *testing.T) {
 	}
 }
 
-func TestReviewDeleteTruncatedRejectionPreservesStatus(t *testing.T) {
+func TestReviewDeleteTruncatedRejectionIsNotSettled(t *testing.T) {
 	c := newWriteTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			_, _ = fmt.Fprint(w, `{"id":"glb-1","type":"Layer 4","status":"ACTIVE"}`)
@@ -86,8 +86,7 @@ func TestReviewDeleteTruncatedRejectionPreservesStatus(t *testing.T) {
 		_, _ = fmt.Fprint(w, "short")
 	}))
 	_, err := c.DeleteLoadBalancer(context.Background(), &DeleteLoadBalancerInput{LoadBalancerID: "glb-1"})
-	var api *vngcloud.APIError
-	if !errors.As(err, &api) || api.StatusCode != 403 {
+	if !errors.Is(err, ErrNotSettled) {
 		t.Fatalf("err=%v", err)
 	}
 }

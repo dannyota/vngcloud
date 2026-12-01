@@ -17,7 +17,7 @@ func TestDecisionAbsenceProof(t *testing.T) {
 	}))
 	defer server.Close()
 	ctx, scope := WithCredentialScope(context.Background())
-	rule := &AbsenceRule{Name: "detail", Match: func(status int, _ string, body []byte) AbsenceMatch {
+	rule := &AbsenceRule{Name: "detail", Match: func(status int, _ string, body []byte, _ DecisionTarget) AbsenceMatch {
 		if status == 404 && string(body) == "missing" {
 			return Absent
 		}
@@ -68,7 +68,7 @@ func TestDecisionClassifierAndCandidate(t *testing.T) {
 			}))
 			defer server.Close()
 			ctx, _ := WithCredentialScope(context.Background())
-			rule := &AbsenceRule{Name: "detail", Match: func(int, string, []byte) AbsenceMatch { return tc.match }}
+			rule := &AbsenceRule{Name: "detail", Match: func(int, string, []byte, DecisionTarget) AbsenceMatch { return tc.match }}
 			client := New(Config{DecisionRoutes: map[DecisionRouteID]DecisionRoute{"read": {Policy: PublicDecision, Absence: rule, Match: func(DecisionTarget, *http.Request) bool { return true }}}})
 			descriptor := DecisionRequest{Route: "read", Method: http.MethodGet, URL: server.URL, AbsenceRule: tc.requested}
 			evidence, err := client.DoDecisionJSON(ctx, Request{URL: server.URL, SkipAuth: true, Decision: &descriptor}, &struct{}{})
@@ -107,7 +107,7 @@ func TestDecisionAbsenceBodyLimitsAndReflection(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			rule := &AbsenceRule{Name: "detail", Match: func(int, string, []byte) AbsenceMatch { return Absent }}
+			rule := &AbsenceRule{Name: "detail", Match: func(int, string, []byte, DecisionTarget) AbsenceMatch { return Absent }}
 			client := New(Config{DecisionRoutes: map[DecisionRouteID]DecisionRoute{"read": {Policy: PublicDecision, Absence: rule, Match: func(DecisionTarget, *http.Request) bool { return true }}}})
 			descriptor := DecisionRequest{Route: "read", Method: http.MethodGet, URL: server.URL, AbsenceRule: "detail"}
 			_, err := client.DoDecisionJSON(ctx, Request{URL: server.URL, MaxBody: tc.max, SkipAuth: true, Decision: &descriptor}, &struct{}{})
@@ -147,7 +147,7 @@ func TestDecisionAbsenceRejectsReadAndCloseFailures(t *testing.T) {
 			rt := observedRoundTripper(func(r *http.Request) (*http.Response, error) {
 				return &http.Response{StatusCode: 404, Header: make(http.Header), Body: &absenceBrokenBody{Reader: strings.NewReader("missing"), failRead: tc.read, failClose: tc.close}, Request: r}, nil
 			})
-			rule := &AbsenceRule{Name: "detail", Match: func(int, string, []byte) AbsenceMatch { return Absent }}
+			rule := &AbsenceRule{Name: "detail", Match: func(int, string, []byte, DecisionTarget) AbsenceMatch { return Absent }}
 			client := New(Config{HTTPClient: &http.Client{Transport: rt}, DecisionRoutes: map[DecisionRouteID]DecisionRoute{"read": {Policy: PublicDecision, Absence: rule, Match: func(DecisionTarget, *http.Request) bool { return true }}}})
 			descriptor := DecisionRequest{Route: "read", Method: http.MethodGet, URL: "http://localhost/example", AbsenceRule: "detail"}
 			_, err := client.DoDecisionJSON(ctx, Request{URL: descriptor.URL, SkipAuth: true, Decision: &descriptor}, &struct{}{})
@@ -180,7 +180,7 @@ func TestDecisionAbsenceRejectsXMLReflection(t *testing.T) {
 	if _, err := scope.Observe("secret"); err != nil {
 		t.Fatal(err)
 	}
-	rule := &AbsenceRule{Name: "detail", Match: func(int, string, []byte) AbsenceMatch { return Absent }}
+	rule := &AbsenceRule{Name: "detail", Match: func(int, string, []byte, DecisionTarget) AbsenceMatch { return Absent }}
 	client := New(Config{DecisionRoutes: map[DecisionRouteID]DecisionRoute{"read": {Policy: PublicDecision, Absence: rule, Match: func(DecisionTarget, *http.Request) bool { return true }}}})
 	descriptor := DecisionRequest{Route: "read", Method: http.MethodGet, URL: server.URL, AbsenceRule: "detail"}
 	_, err := client.DoDecisionJSON(ctx, Request{URL: server.URL, SkipAuth: true, Decision: &descriptor}, &struct{}{})
@@ -194,7 +194,7 @@ func TestDecisionAbsenceRevokedBeforePublication(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(404) }))
 	defer server.Close()
 	ctx, scope := WithCredentialScope(context.Background())
-	rule := &AbsenceRule{Name: "detail", Match: func(int, string, []byte) AbsenceMatch {
+	rule := &AbsenceRule{Name: "detail", Match: func(int, string, []byte, DecisionTarget) AbsenceMatch {
 		scope.mu.Lock()
 		scope.decisionRevoked = true
 		scope.mu.Unlock()
@@ -216,7 +216,7 @@ func TestDecisionAbsenceXMLDeclaration(t *testing.T) {
 	}))
 	defer server.Close()
 	ctx, _ := WithCredentialScope(context.Background())
-	rule := &AbsenceRule{Name: "detail", Match: func(status int, _ string, body []byte) AbsenceMatch {
+	rule := &AbsenceRule{Name: "detail", Match: func(status int, _ string, body []byte, _ DecisionTarget) AbsenceMatch {
 		if status == 404 && strings.Contains(string(body), "NoSuchKey") {
 			return Absent
 		}

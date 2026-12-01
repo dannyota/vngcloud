@@ -26,7 +26,8 @@ const iamCreateServiceAccountNote = "Needs a new --secret-file path, including n
 	"empty ID, which grants no cleanup authority. Dependent reads withhold captures and reject credential " +
 	"reflections. After secret-file failure, cleanup retains the issued secret and accumulated credentials " +
 	"as private values through every guard and request. Cleanup messages omit IDs because credentials can " +
-	"refresh during cleanup. SDK cleanup uses created.CleanupInput() with " +
+	"refresh during cleanup. Cleanup counts as done only when the delete succeeds; a 404 or any other " +
+	"failure reports cleanup as unconfirmed, and no second delete is sent. SDK cleanup uses created.CleanupInput() with " +
 	"DeleteServiceAccount; use keyed SDK literals and compare public fields explicitly because equality " +
 	"includes private state identity. Missing secrets return " +
 	"ErrNoSecret. The create sends once; reconcile with list-service-accounts " +
@@ -50,7 +51,9 @@ const iamResetServiceAccountSecretNote = "Needs --secret-file <path>, checked th
 var iamUpdateServiceAccountNote = iamServiceAccountGuardNote + " Accepted updates whose response handling " +
 	"or confirmation fails return partial output with ErrNotSettled. Check settlement before nested HTTP " +
 	"or context errors, and read the account before another write."
-var iamDeleteServiceAccountNote = iamServiceAccountGuardNote
+var iamDeleteServiceAccountNote = iamServiceAccountGuardNote +
+	" The guard reads and the DELETE refuse redirects and never request the target; after a " +
+	"create-service-account secret-file failure, a redirect leaves cleanup unconfirmed."
 
 const iamPolicyDocumentNote = "Statements has no flag of its own; set it with --document-file <path>, a JSON " +
 	"object in the console's own form, or --cli-input-json (Statements, its exact Go field name). " +

@@ -673,7 +673,7 @@ func TestSyntheticLifecycleEarlyErrorsRetainEvidence(t *testing.T) {
 						}
 					}
 					base := s.handler(t)
-					c := New(testutil.NewRetryConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					c := New(newQuotaConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 						if deleting && r.Method == http.MethodDelete {
 							s.sends.Add(1)
 							if unknown {

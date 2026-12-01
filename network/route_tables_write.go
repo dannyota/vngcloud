@@ -262,15 +262,16 @@ func (c *Client) DeleteRouteTable(ctx context.Context, in *DeleteRouteTableInput
 			return nil, err
 		}
 
-		table, err := c.GetRouteTable(ctx, &GetRouteTableInput{RouteTableID: in.RouteTableID})
+		preflight, err := c.readRouteTablePreflight(ctx, in.RouteTableID)
 		if err != nil {
 			return nil, err
 		}
-		vpc, err := c.GetVPC(ctx, &GetVPCInput{VPCID: table.RouteTable.NetworkID})
+		table := preflight.table
+		vpc, err := c.GetVPC(ctx, &GetVPCInput{VPCID: table.NetworkID})
 		if err != nil {
 			return nil, err
 		}
-		subnets, err := c.ListSubnetsByVPC(ctx, &ListSubnetsByVPCInput{VPCID: table.RouteTable.NetworkID})
+		subnets, err := c.ListSubnetsByVPC(ctx, &ListSubnetsByVPCInput{VPCID: table.NetworkID})
 		if err != nil {
 			return nil, err
 		}
@@ -288,23 +289,17 @@ func (c *Client) DeleteRouteTable(ctx context.Context, in *DeleteRouteTableInput
 				ErrDefaultResource, op, in.RouteTableID)
 		}
 
-		projectID, err := c.c.RequireProjectID(ctx)
-		if err != nil {
+		if err := c.requireBoundProject(ctx, op, preflight.bound.project); err != nil {
 			return nil, err
 		}
-		req := transport.Request{
-			Operation: op,
-			Method:    http.MethodDelete,
-			URL:       c.networkURL([]string{projectID, "route-table", in.RouteTableID}, nil),
-			OK:        []int{202},
-		}
-		if err := c.c.DoJSON(ctx, req, nil); err != nil {
+		binding, err := c.sendDelete(ctx, op, core.DecisionRouteTableDelete, "route-table", in.RouteTableID, http.StatusAccepted, preflight.evidence, preflight.bound)
+		if err != nil {
 			return nil, err
 		}
 		if in.NoWait {
 			return &DeleteRouteTableOutput{}, nil
 		}
-		if err := c.waitRouteTableDeleted(ctx, op, in.RouteTableID); err != nil {
+		if err := c.waitRouteTableDeleted(ctx, op, binding, in.RouteTableID); err != nil {
 			return &DeleteRouteTableOutput{}, err
 		}
 		return &DeleteRouteTableOutput{}, nil
@@ -361,17 +356,17 @@ func (c *Client) waitRouteTableActive(ctx context.Context, op, routeTableID stri
 // gives about 5 seconds after the DELETE. A read that instead shows the
 // table reached ERROR stops the wait with ErrFailed; any other read
 // failure also stops it and is returned as is.
-func (c *Client) waitRouteTableDeleted(ctx context.Context, op, routeTableID string) error {
+func (c *Client) waitRouteTableDeleted(ctx context.Context, op string, binding deleteBinding, routeTableID string) error {
 	err := poll(ctx, c.now, c.sleep, pollInterval, routeTableWaitBound,
 		func(ctx context.Context) (bool, error) {
-			out, err := c.GetRouteTable(ctx, &GetRouteTableInput{RouteTableID: routeTableID})
+			status, err := c.readRouteTableStatusForDecision(ctx, binding, routeTableID)
 			if err != nil {
 				if core.IsNotFound(err) {
 					return true, nil
 				}
 				return true, err
 			}
-			if out.RouteTable.Status == routeTableStatusError {
+			if status == routeTableStatusError {
 				return true, fmt.Errorf("%w: %s: route table %s is ERROR", ErrFailed, op, routeTableID)
 			}
 			return false, nil

@@ -3,13 +3,18 @@ package compute
 import (
 	"context"
 	"net/http"
+	"strconv"
 
 	"danny.vn/vngcloud/internal/core"
+	"danny.vn/vngcloud/internal/jsonresponse"
 	"danny.vn/vngcloud/internal/transport"
 	"danny.vn/vngcloud/volume"
 )
 
-// deleteServerBody is DeleteServer's request body.
+func deleteServerBodySelector(deleteVolumes bool) transport.SlotValue {
+	return transport.SlotValue{Slot: transport.RequestSlot{Kind: transport.JSONValue}, Value: `{"deleteAllVolume":` + strconv.FormatBool(deleteVolumes) + `}`}
+}
+
 type deleteServerBody struct {
 	DeleteAllVolume bool `json:"deleteAllVolume"`
 }
@@ -39,36 +44,7 @@ type DeleteServerOutput struct {
 	KeptVolumeIDs    []string
 }
 
-// DeleteServer deletes a server. It reads the server, then lists its
-// volumes with volume.ListVolumesByServer, before sending anything: an
-// unknown ServerID fails here with core.ErrNotFound rather than reaching
-// the delete request at all.
-//
-// It sends deleteAllVolume equal to Input.DeleteVolumes. The server's own
-// refusals (a server that is CREATING, CREATING-BILLING, DELETING, or
-// otherwise not deletable) reach the caller as a *core.APIError. DELETE is
-// idempotent and keeps the transport's normal retries.
-//
-// Without NoWait, DeleteServer waits up to 10 minutes, polling GetServer
-// every 5 seconds, for a 404 or a read showing Status DELETED. If a read
-// instead shows ERROR, or the bound runs out, or a read or a sleep fails,
-// such as from a canceled ctx, the returned error wraps ErrFailed or
-// ErrNotSettled, and Output still names the volumes listed before the
-// delete (DeletedVolumeIDs or KeptVolumeIDs, whichever Input.DeleteVolumes
-// selects), unconfirmed, rather than an empty Output the caller would have
-// to re-derive; a rerun is safe either way, since DeleteServer always reads
-// first.
-//
-// Once the delete settles, DeleteServer reports the volumes it listed
-// before the delete: with Input.DeleteVolumes true, DeletedVolumeIDs names
-// all of them, since deleteAllVolume told the server to remove them with
-// the server itself; with it false, DeleteServer reads each one again with
-// volume.GetVolume, and KeptVolumeIDs names every one whose read did not
-// confirm it gone: only a core.ErrNotFound counts a volume as deleted, so a
-// transient read failure never hides one that may still be billing. NoWait
-// skips both the wait and this reconciliation: DeletedVolumeIDs names every
-// volume listed before the delete, and KeptVolumeIDs every one except the
-// boot volume, unconfirmed.
+// DeleteServer deletes a server and reports its attached volumes.
 func (c *Client) DeleteServer(ctx context.Context, in *DeleteServerInput) (*DeleteServerOutput, error) {
 	var responseScope *serverResponseScope
 
@@ -83,7 +59,14 @@ func (c *Client) DeleteServer(ctx context.Context, in *DeleteServerInput) (*Dele
 			return nil, err
 		}
 
-		server, err := c.GetServer(ctx, &GetServerInput{ServerID: in.ServerID})
+		projectID, err := c.c.RequireProjectID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		server, evidence, read, err := c.readServerDeleteDecision(ctx, op, projectID, in.ServerID, nil)
+		if proof := evidence.Absence(); proof != nil {
+			return nil, core.DecisionNotFound(ctx, op, read, proof)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -93,26 +76,21 @@ func (c *Client) DeleteServer(ctx context.Context, in *DeleteServerInput) (*Dele
 		}
 		volumeIDs := make([]string, 0, len(volumesBefore.Items))
 		for _, v := range volumesBefore.Items {
-			// The boot volume is deleted with the server whatever DeleteVolumes
-			// says, so it is never a candidate for KeptVolumeIDs.
-			if !in.DeleteVolumes && v.UUID == server.Server.BootVolumeID {
+			if !in.DeleteVolumes && v.UUID == server.Data.BootVolumeID {
 				continue
 			}
 			volumeIDs = append(volumeIDs, v.UUID)
 		}
 
-		projectID, err := c.c.RequireProjectID(ctx)
+		url := c.computeURL("v2", []string{projectID, "servers", in.ServerID}, nil)
+		write := transport.DecisionRequest{Route: core.DecisionServerDelete, Method: http.MethodDelete, URL: url, Target: read.Target, Schema: jsonresponse.ExactSchema{Open: true}, Selectors: []transport.SlotValue{deleteServerBodySelector(in.DeleteVolumes)}}
+		lock, err := transport.BindTarget(ctx, []transport.DecisionEvidence{evidence}, write)
 		if err != nil {
 			return nil, err
 		}
-		req := transport.Request{
-			Operation: op,
-			Method:    http.MethodDelete,
-			URL:       c.computeURL("v2", []string{projectID, "servers", in.ServerID}, nil),
-			Body:      deleteServerBody{DeleteAllVolume: in.DeleteVolumes},
-			OK:        []int{202},
-		}
-		if err := c.c.DoJSON(ctx, req, nil); err != nil {
+		write.Guard = lock
+		_, err = c.c.DoDecisionJSON(ctx, transport.Request{Operation: op, Method: http.MethodDelete, URL: url, Body: deleteServerBody{DeleteAllVolume: in.DeleteVolumes}, OK: []int{http.StatusAccepted}, Decision: &write}, nil)
+		if err != nil {
 			return nil, err
 		}
 
@@ -122,10 +100,7 @@ func (c *Client) DeleteServer(ctx context.Context, in *DeleteServerInput) (*Dele
 			}
 			return &DeleteServerOutput{KeptVolumeIDs: volumeIDs}, nil
 		}
-		if err := c.waitServerDeleted(ctx, op, in.ServerID); err != nil {
-			// The wait itself failed, but the volumes this server held before the
-			// delete still cost money either way; name them with the error rather
-			// than an empty Output, so the caller does not have to re-derive them.
+		if err := c.waitServerDeleted(ctx, op, projectID, in.ServerID, lock); err != nil {
 			if in.DeleteVolumes {
 				return &DeleteServerOutput{DeletedVolumeIDs: volumeIDs}, err
 			}
@@ -137,10 +112,7 @@ func (c *Client) DeleteServer(ctx context.Context, in *DeleteServerInput) (*Dele
 		}
 		kept := make([]string, 0, len(volumeIDs))
 		for _, id := range volumeIDs {
-			// A volume counts as kept unless its read confirms it is gone: any
-			// other error, including a network failure, must not hide a
-			// resource that may still be billing.
-			if _, err := c.volume.GetVolume(ctx, &volume.GetVolumeInput{VolumeID: id}); !core.IsNotFound(err) {
+			if !c.volumeAbsentDecision(ctx, projectID, id) {
 				kept = append(kept, id)
 			}
 		}

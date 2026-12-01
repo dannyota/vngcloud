@@ -374,6 +374,10 @@ func TestCreateWaits(t *testing.T) {
 				t.Fatal("followed the redirect")
 			}
 		}},
+		{name: "lookalike 404 keeps polling", detail: []string{"404-lookalike", building, active}, check: pendingCreate404},
+		{name: "plain text 404 keeps polling", detail: []string{"404-text", building, active}, check: pendingCreate404},
+		{name: "reflected 404 keeps polling", detail: []string{"404-reflected", building, active}, check: pendingCreate404},
+		{name: "oversized 404 keeps polling", detail: []string{"404-oversized", building, active}, check: pendingCreate404},
 		{name: "never visible", def: "404", check: func(t *testing.T, h *harness, out *CreateDatabaseInstanceOutput, err error) {
 			notSettled(t, h, out, err)
 			if len(h.clock.sleeps) != 180 || h.posts() != 1 {
@@ -414,6 +418,13 @@ func TestCreateWaits(t *testing.T) {
 			out, err := h.client.CreateDatabaseInstance(ctx, validCreateInput())
 			tc.check(t, h, out, err)
 		})
+	}
+}
+
+func pendingCreate404(t *testing.T, h *harness, out *CreateDatabaseInstanceOutput, err error) {
+	t.Helper()
+	if err != nil || out.Instance.Status != "ACTIVE" || h.count("GET", pathDetail) != 3 || h.posts() != 1 {
+		t.Fatalf("out=%v err=%v reads=%d posts=%d", out, err, h.count("GET", pathDetail), h.posts())
 	}
 }
 

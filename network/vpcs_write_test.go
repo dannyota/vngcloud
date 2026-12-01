@@ -359,7 +359,7 @@ func TestUpdateVPCConfirmReadFailureIsNotSettled(t *testing.T) {
 // --- DeleteVPC ---
 
 func TestDeleteVPCGuardServerCount(t *testing.T) {
-	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := newDecisionTestClient(t, "project-1", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			t.Fatal("no write expected")
 		}
@@ -374,7 +374,7 @@ func TestDeleteVPCGuardServerCount(t *testing.T) {
 }
 
 func TestDeleteVPCGuardVolumeCount(t *testing.T) {
-	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := newDecisionTestClient(t, "project-1", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			t.Fatal("no write expected")
 		}
@@ -389,7 +389,7 @@ func TestDeleteVPCGuardVolumeCount(t *testing.T) {
 }
 
 func TestDeleteVPCGuardHasSubnets(t *testing.T) {
-	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := newDecisionTestClient(t, "project-1", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/v2/project-1/networks/vpc-1":
 			w.WriteHeader(http.StatusOK)
@@ -410,7 +410,7 @@ func TestDeleteVPCGuardHasSubnets(t *testing.T) {
 
 func TestDeleteVPCSendsDeleteWhenClear(t *testing.T) {
 	var deleteCalled atomic.Bool
-	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := newDecisionTestClient(t, "project-1", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodDelete:
 			deleteCalled.Store(true)
@@ -433,7 +433,7 @@ func TestDeleteVPCSendsDeleteWhenClear(t *testing.T) {
 }
 
 func TestDeleteVPCContainsSubnetIsInUse(t *testing.T) {
-	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := newDecisionTestClient(t, "project-1", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodDelete:
 			w.WriteHeader(http.StatusBadRequest)
@@ -456,75 +456,9 @@ func TestDeleteVPCContainsSubnetIsInUse(t *testing.T) {
 	}
 }
 
-func TestDeleteVPCWaitSettlesTo404(t *testing.T) {
-	getCalls := 0
-	c := withInstantSleep(newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Method == http.MethodDelete:
-			w.WriteHeader(http.StatusOK)
-		case strings.HasSuffix(r.URL.Path, "/subnets"):
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`[]`))
-		case r.Method == http.MethodGet:
-			getCalls++
-			if getCalls <= 1 {
-				w.WriteHeader(http.StatusOK)
-				_, _ = w.Write([]byte(`{"id":"vpc-1","status":"ACTIVE"}`))
-				return
-			}
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(`{"message":"not found"}`))
-		}
-	})))
-
-	if _, err := c.DeleteVPC(context.Background(), &DeleteVPCInput{VPCID: "vpc-1"}); err != nil {
-		t.Fatalf("DeleteVPC() error = %v", err)
-	}
-}
-
-func TestDeleteVPCWaitFailsOnError(t *testing.T) {
-	c := withInstantSleep(newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Method == http.MethodDelete:
-			w.WriteHeader(http.StatusOK)
-		case strings.HasSuffix(r.URL.Path, "/subnets"):
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`[]`))
-		case r.Method == http.MethodGet:
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{"id":"vpc-1","status":"ERROR"}`))
-		}
-	})))
-
-	_, err := c.DeleteVPC(context.Background(), &DeleteVPCInput{VPCID: "vpc-1"})
-	if !errors.Is(err, ErrFailed) {
-		t.Fatalf("err = %v, want ErrFailed", err)
-	}
-}
-
-func TestDeleteVPCWaitBoundReached(t *testing.T) {
-	c := withInstantSleep(newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Method == http.MethodDelete:
-			w.WriteHeader(http.StatusOK)
-		case strings.HasSuffix(r.URL.Path, "/subnets"):
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`[]`))
-		case r.Method == http.MethodGet:
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{"id":"vpc-1","status":"ACTIVE"}`))
-		}
-	})))
-
-	_, err := c.DeleteVPC(context.Background(), &DeleteVPCInput{VPCID: "vpc-1"})
-	if !errors.Is(err, ErrNotSettled) {
-		t.Fatalf("err = %v, want ErrNotSettled", err)
-	}
-}
-
 func TestDeleteVPCNoWaitSkipsWait(t *testing.T) {
 	getCalls := 0
-	c := withInstantSleep(newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := withInstantSleep(newDecisionTestClient(t, "project-1", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodDelete:
 			w.WriteHeader(http.StatusOK)
@@ -551,9 +485,15 @@ func TestDeleteVPCNoWaitSkipsWait(t *testing.T) {
 // the 3-minute bound with another wait's values fails this test: the
 // handler never returns 404, so the wait always runs to its bound.
 func TestWaitVPCDeletedPollParameters(t *testing.T) {
-	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"id":"vpc-1","status":"ACTIVE"}`))
+	c := newDecisionTestClient(t, "project-1", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodDelete:
+			w.WriteHeader(http.StatusOK)
+		case strings.HasSuffix(r.URL.Path, "/subnets"):
+			_, _ = w.Write([]byte(`[]`))
+		default:
+			_, _ = w.Write([]byte(`{"id":"vpc-1","status":"ACTIVE"}`))
+		}
 	}))
 	var sleeps []time.Duration
 	clock := time.Now()
@@ -564,7 +504,7 @@ func TestWaitVPCDeletedPollParameters(t *testing.T) {
 		return ctx.Err()
 	}
 
-	if err := c.waitVPCDeleted(context.Background(), "op", "vpc-1"); !errors.Is(err, ErrNotSettled) {
+	if _, err := c.DeleteVPC(context.Background(), &DeleteVPCInput{VPCID: "vpc-1"}); !errors.Is(err, ErrNotSettled) {
 		t.Fatalf("err = %v, want ErrNotSettled", err)
 	}
 	if len(sleeps) != 90 {

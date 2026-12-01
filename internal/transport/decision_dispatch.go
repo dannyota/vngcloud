@@ -33,8 +33,23 @@ func (c *Client) prepareDecisionDispatch(ctx context.Context, req *Request) erro
 	if scope.decisionRevoked {
 		return &APIError{Operation: req.Operation, Code: "InvalidResponse", Message: "decision identity revoked", Err: ErrDecisionRevoked}
 	}
-	if guard := req.Decision.Guard; guard != nil && (guard.state == nil || guard.state.scope != scope || guard.state.identity != identity || guard.state.credential != evidence.state.credential) {
-		return decisionFailure(*req, 0)
+	if pin := req.Decision.Pin; pin != nil {
+		if pin.state == nil || pin.state.scope != scope || pin.state.credential == "" {
+			return decisionFailure(*req, 0)
+		}
+		if pin.state.credential != evidence.state.credential {
+			scope.decisionRevoked = true
+			return &APIError{Operation: req.Operation, Code: "InvalidResponse", Message: "decision identity revoked", Err: ErrDecisionRevoked}
+		}
+	}
+	if guard := req.Decision.Guard; guard != nil {
+		if guard.state == nil || guard.state.scope != scope || guard.state.identity != identity {
+			return decisionFailure(*req, 0)
+		}
+		if guard.state.credential != evidence.state.credential {
+			scope.decisionRevoked = true
+			return &APIError{Operation: req.Operation, Code: "InvalidResponse", Message: "decision identity revoked", Err: ErrDecisionRevoked}
+		}
 	}
 	req.decisionBearer = evidence.state.credential
 	req.decisionVerified = identity

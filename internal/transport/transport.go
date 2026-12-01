@@ -84,6 +84,7 @@ type Request struct {
 	decisionBearer       string
 	decisionVerified     VerifiedIdentity
 	decisionRecovery     *bool
+	mutationUndo         *mutationUndo
 	discoveryErrorStatus bool
 	beforeAttempt        func(context.Context) error
 
@@ -273,6 +274,9 @@ func (c *Client) doJSONStatus(ctx context.Context, req Request, out any, client 
 	}
 	statusCode, contentType, body, err := c.doAuthenticated(ctx, req, client)
 	if observeErr := req.observeCredential(ctx, ""); observeErr != nil {
+		if unauthorizedRefusal(err) {
+			return statusCode, err
+		}
 		return statusCode, observeErr
 	}
 	if err != nil {
@@ -303,7 +307,7 @@ func (c *Client) doJSONStatus(ctx context.Context, req Request, out any, client 
 			if unsafeAbsenceBody(body, values) {
 				return 0, decisionFailure(req, 0)
 			}
-			match := rule.Match(statusCode, contentType, body)
+			match := rule.Match(statusCode, contentType, body, req.Decision.Target)
 			switch match {
 			case Absent, CorroboratesAbsence:
 				req.decisionPublication.absence = match
@@ -318,7 +322,7 @@ func (c *Client) doJSONStatus(ctx context.Context, req Request, out any, client 
 	}
 	if !containsStatus(req.OK, statusCode) {
 		if req.Decision != nil {
-			return statusCode, decisionStatusError(req, statusCode)
+			return statusCode, c.decisionStatusFailure(ctx, req, statusCode, contentType, body)
 		}
 		return statusCode, decodeError(req, statusCode, body)
 	}

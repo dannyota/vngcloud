@@ -99,6 +99,15 @@ func wrapACLPutFailure(op, networkACLID string, err error) error {
 		ErrNotSettled, op, networkACLID, err)
 }
 
+// aclAbsentError reports an ACL that a complete ACL list omits after its detail read failed with a 5xx.
+type aclAbsentError struct{ op, id string }
+
+func (e *aclAbsentError) Error() string {
+	return fmt.Sprintf("%v: %s: network ACL %s", core.ErrNotFound, e.op, e.id)
+}
+
+func (*aclAbsentError) Unwrap() error { return core.ErrNotFound }
+
 func (c *Client) aclFoundAfterServerError(ctx context.Context, id string) (bool, error) {
 	return c.aclListedAfterDelete(ctx, id)
 }
@@ -198,7 +207,7 @@ func (c *Client) GetNetworkACL(ctx context.Context, in *GetNetworkACLInput) (*Ge
 		if listErr != nil || found {
 			return nil, getErr
 		}
-		return nil, fmt.Errorf("%w: %s: network ACL %s", core.ErrNotFound, op, in.NetworkACLID)
+		return nil, &aclAbsentError{op: op, id: in.NetworkACLID}
 
 	})
 }

@@ -2,12 +2,14 @@ package database
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"danny.vn/vngcloud/internal/core"
+	"danny.vn/vngcloud/internal/jsonresponse"
 	"danny.vn/vngcloud/internal/routes"
 	"danny.vn/vngcloud/internal/transport"
 )
@@ -30,53 +32,60 @@ type deleteConfig struct {
 	DeleteAllBackup   bool `json:"deleteAllBackup"`
 }
 
+func guardError(err error) error {
+	if !core.IsNotFound(err) {
+		return err
+	}
+	return &core.APIError{Operation: deleteOp, Code: "InvalidResponse", Message: "invalid decision response; body withheld"}
+}
+
 func refuse(why string) error { return fmt.Errorf("%w: %s", ErrDeleteRefused, why) }
 
-func (c *Client) deletePreflight(ctx context.Context, id string) error {
-	got, err := c.GetDatabaseInstance(ctx, &GetDatabaseInstanceInput{ID: id})
+func (c *Client) deletePreflight(ctx context.Context, id string) (transport.DecisionEvidence, error) {
+	got, evidence, err := c.instanceDecisionRead(ctx, deleteOp, id, transport.FailClosed, nil)
 	if err != nil {
-		return err
+		return evidence, err
 	}
 	inst := got.Instance
 	switch {
 	case !strings.EqualFold(inst.DatastoreType, engineType):
-		return refuse("the instance is not MySQL")
+		return evidence, refuse("the instance is not MySQL")
 	case !strings.EqualFold(inst.Status, "ACTIVE"):
-		return refuse("the instance is not in the stable ACTIVE state")
+		return evidence, refuse("the instance is not in the stable ACTIVE state")
 	case inst.Owner != nil && !*inst.Owner:
-		return refuse("the instance is shared, not owned by this account")
+		return evidence, refuse("the instance is shared, not owned by this account")
 	case inst.Deleted != nil && *inst.Deleted:
-		return refuse("the instance is already marked deleted")
+		return evidence, refuse("the instance is already marked deleted")
 	case len(inst.Replicas) > 0 || inst.ReplicaSourceID != "":
-		return refuse("the instance has replication")
+		return evidence, refuse("the instance has replication")
 	}
 	projectID, err := c.c.RequireProjectID(ctx)
 	if err != nil {
-		return err
+		return evidence, guardError(err)
 	}
 	if inst.ProjectID != "" && inst.ProjectID != projectID {
-		return refuse("the instance is not in the selected project")
+		return evidence, refuse("the instance is not in the selected project")
 	}
 	if err := c.proveInProject(ctx, id, projectID); err != nil {
-		return err
+		return evidence, guardError(err)
 	}
 	zones, err := c.ListDatabaseZones(ctx, nil)
 	if err != nil {
-		return err
+		return evidence, guardError(err)
 	}
 	if inst.ZoneID == "" || !hasMatch(zones.Items, func(z Zone) bool { return z.UUID == inst.ZoneID || z.Name == inst.ZoneID }) {
-		return refuse("the instance zone is not a database zone of this region")
+		return evidence, refuse("the instance zone is not a database zone of this region")
 	}
 	var backups []struct {
 		ID string `json:"id"`
 	}
 	if err := c.read(ctx, deleteOp, []string{"backups", "insId", id}, nil, &backups); err != nil {
-		return err
+		return evidence, guardError(err)
 	}
 	if len(backups) > 0 {
-		return refuse("the instance has backups")
+		return evidence, refuse("the instance has backups")
 	}
-	return nil
+	return evidence, nil
 }
 
 // DeleteDatabaseInstance deletes one backup-free, replica-free MySQL instance
@@ -96,34 +105,49 @@ func (c *Client) DeleteDatabaseInstance(ctx context.Context, in *DeleteDatabaseI
 	if err := c.writeProvenance(); err != nil {
 		return nil, err
 	}
-	if err := c.deletePreflight(ctx, in.ID); err != nil {
+	return core.Scoped(ctx, deleteOp, core.WriteScope, func(ctx context.Context) (*DeleteDatabaseInstanceOutput, error) {
+		return c.deleteInstance(ctx, in)
+	})
+}
+
+func (c *Client) deleteInstance(ctx context.Context, in *DeleteDatabaseInstanceInput) (*DeleteDatabaseInstanceOutput, error) {
+	evidence, err := c.deletePreflight(ctx, in.ID)
+	if err != nil {
 		return nil, err
 	}
 	out := &DeleteDatabaseInstanceOutput{ID: in.ID}
 	body := deleteBody{DatabaseInstances: []deleteDetail{{InstancesID: in.ID}}, Action: "delete", ResType: "dbaas"}
-	var raw json.RawMessage
-	var credentials []string
-	notSent := false
-	status, err := c.c.DoJSONStatus(ctx, transport.Request{
-		Operation: deleteOp, Method: http.MethodPost,
-		URL:  c.c.RouteURL(routes.Route{Product: routes.ProductDatabase, Version: "vdb-relational/v1", Parts: []string{"database-instances", in.ID, "delete"}}),
-		Body: body, OK: okStatuses2xx(), AllowEmptyBody: true, Once: true, NoRedirect: true, Sensitive: true, KeepObservedStatus: true,
-		MaxBody: 1 << 20, NotSent: &notSent, SentCredentials: &credentials,
-	}, &raw)
+	write := c.deleteWrite(in.ID)
+	url := write.URL
+	lock, err := transport.BindTarget(ctx, []transport.DecisionEvidence{evidence}, write)
 	if err != nil {
-		if definitiveWriteError(err, notSent, status) {
+		return nil, &core.APIError{Operation: deleteOp, Code: "InvalidResponse", Message: "invalid decision target; request withheld", Err: err}
+	}
+	write.Guard = lock
+	var reply deleteReplyBody
+	notSent := false
+	_, err = c.c.DoDecisionJSON(ctx, transport.Request{
+		Operation: deleteOp, Method: http.MethodPost, URL: url, Body: body,
+		OK: okStatuses2xx(), AllowEmptyBody: true, Once: true, NoRedirect: true, NoCookies: true, Sensitive: true, KeepObservedStatus: true,
+		MaxBody: 1 << 20, NotSent: &notSent, Decision: &write,
+	}, &reply)
+	if err != nil {
+		if definitiveWriteError(err, notSent, 0) {
+			var api *core.APIError
+			if errors.As(err, &api) && api.Code == "InvalidResponse" && api.StatusCode == 0 {
+				return nil, err
+			}
 			return nil, writeError(deleteOp, err, nil)
 		}
 		return out, fmt.Errorf("%w: delete request unconfirmed", ErrNotSettled)
 	}
-	switch deleteReply(raw, credentials) {
-	case replyRejected:
-		return nil, &core.APIError{Operation: deleteOp, StatusCode: 200, Code: "DeleteRejected", Message: "delete not accepted"}
-	case replyUnsafe:
-		return out, fmt.Errorf("%w: delete response withheld", ErrNotSettled)
+	for _, row := range reply.Data {
+		if row.Success != nil && !*row.Success {
+			return nil, &core.APIError{Operation: deleteOp, StatusCode: 200, Code: "DeleteRejected", Message: "delete not accepted"}
+		}
 	}
 	err = c.poll(ctx, func(ctx context.Context) (bool, error) {
-		got, err := c.getInstance(ctx, &GetDatabaseInstanceInput{ID: in.ID}, credentials)
+		got, _, err := c.instanceDecisionRead(ctx, deleteOp, in.ID, transport.FailClosed, lock)
 		if core.IsNotFound(err) {
 			out.Deleted = true
 			return true, nil
@@ -143,30 +167,34 @@ func (c *Client) DeleteDatabaseInstance(ctx context.Context, in *DeleteDatabaseI
 	return out, settleWait(err, "delete")
 }
 
-const (
-	replyOK = iota
-	replyRejected
-	replyUnsafe
-)
-
-func deleteReply(raw []byte, credentials []string) int {
-	if leaksDecoded(raw, credentials) {
-		return replyUnsafe
+func (c *Client) deleteWrite(id string) transport.DecisionRequest {
+	slot := func(pointer string) transport.RequestSlot {
+		return transport.RequestSlot{Kind: transport.JSONValue, Name: pointer}
 	}
-	var env struct {
-		Data []struct {
-			Success *bool `json:"success"`
-		} `json:"data"`
+	return transport.DecisionRequest{
+		Route:  core.DecisionDatabaseInstanceDelete,
+		Method: http.MethodPost,
+		URL:    c.c.RouteURL(routes.Route{Product: routes.ProductDatabase, Version: "vdb-relational/v1", Parts: []string{"database-instances", id, "delete"}}),
+		Target: transport.DecisionTarget{Product: routes.ProductDatabase, Action: deleteOp, ResourceID: id, Region: c.c.Region()},
+		Schema: deleteReplySchema,
+		Selectors: []transport.SlotValue{
+			{Slot: slot("/action"), Value: `"delete"`},
+			{Slot: slot("/resType"), Value: `"dbaas"`},
+			{Slot: slot("/databaseInstances/0/instancesId"), Value: strconv.Quote(id)},
+			{Slot: slot("/databaseInstances/0/config/createFinalBackup"), Value: "false"},
+			{Slot: slot("/databaseInstances/0/config/deleteAllBackup"), Value: "false"},
+			{Slot: slot("/databaseInstances/1"), Absent: true},
+		},
 	}
-	if json.Unmarshal(raw, &env) == nil {
-		for _, row := range env.Data {
-			if row.Success != nil && !*row.Success {
-				return replyRejected
-			}
-		}
-	}
-	return replyOK
 }
+
+type deleteReplyBody struct {
+	Data []struct {
+		Success *bool `json:"success"`
+	} `json:"data"`
+}
+
+var deleteReplySchema = jsonresponse.ExactSchema{Open: true, Fields: map[string]jsonresponse.ExactSchema{"data": {Open: true}}}
 
 func okStatuses2xx() []int {
 	codes := make([]int, 100)

@@ -226,14 +226,14 @@ detach it first. The UUID must match, status must be `AVAILABLE` or `ERROR`,
 `serverId` must be null or empty, `serverIdList` present and empty, and
 `serverNameList` must list no server. A missing `serverId`, a missing or null
 `serverIdList`, or conflicting or unknown state sends no DELETE. The server's in-use refusal
-remains the final guard against a race. DELETE keeps normal retries; an
-already deleted volume returns `vngcloud.ErrNotFound`.
+remains the final guard against a race. A verified missing volume in the initial read returns
+`vngcloud.ErrNotFound` (CLI exit 4). DELETE keeps normal retries and refuses redirects. An
+unverified 404 from the guard or DELETE returns an invalid response error (CLI exit 1). A DELETE whose only send got 401 is `Unauthorized` (exit 3). A vServer endpoint override is refused before any request.
 
-Unless `NoWait` is set, deletion polls every two seconds for up to five
-minutes until 404 or `DELETED`. `ERROR` wraps `volume.ErrFailed`; timeout,
-read failure, or sleep failure wraps `volume.ErrNotSettled`. A rerun reads
-and validates the volume first. Polling requests and sleeps use the earlier
-caller or operation deadline; late success cannot settle a write.
+Unless `NoWait` is set, deletion polls every two seconds for up to five minutes until a verified
+404 or `DELETED`. An unverified 404 wraps `volume.ErrNotSettled` (CLI exit 1). `ERROR` wraps
+`volume.ErrFailed`; timeout, read failure, or sleep failure wraps `volume.ErrNotSettled`. A rerun
+reads and validates the volume first. Polling uses the earlier deadline; late success cannot settle a write.
 
 ## Encrypted volumes
 

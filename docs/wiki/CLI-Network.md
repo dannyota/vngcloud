@@ -342,7 +342,7 @@ vngcloud network delete-network-acl --network-acl-id <network-acl-id> --yes
 
 Kind: Write, destructive.
 
-Reads the table, its VPC, and every subnet of that VPC first. Refuses, before deletion, with error code ResourceInUse when a subnet names this table, and with DefaultResource when this is the VPC's main route table and some subnet names no table at all, so it relies on this one; a main table no subnet relies on, including one with no subnets at all, deletes normally. Confirmed live: the DELETE settles on a 404 read about 5 seconds later. A repeat delete of an already-deleted table also returns NotFound.
+Reads the table, its VPC, and every subnet of that VPC first. Refuses, before deletion, with error code ResourceInUse when a subnet names this table, and with DefaultResource when this is the VPC's main route table and some subnet names no table at all, so it relies on this one; a main table no subnet relies on, including one with no subnets at all, deletes normally. Confirmed live: the DELETE settles on a 404 read about 5 seconds later; only the vServer reply that repeats the table ID counts, and any other 404 or a redirect exits 1 with code NotSettled, as does a change of project or credential after the DELETE was sent, and a change before it sends nothing. A repeat delete of an already-deleted table also returns NotFound.
 
 | Flag | Type | Required |
 |-|-|-|
@@ -388,6 +388,8 @@ Kind: Write, destructive.
 
 Reads the subnet, its usage, and its VPC network ACLs. Refuses before deletion with error code ResourceInUse when a network ACL in the subnet's own VPC still lists it; disassociate the subnet from that ACL first. Also refuses with error code InvalidInput if the subnet read names a VPC other than --vpc-id. After disassociating the subnet from a network ACL, wait about 30 seconds before deleting it, since this command cannot see the ACL's own busy window.
 
+If a listed ACL's own read fails with a 404 or 5xx, the command skips that ACL only when a complete re-list of the network ACLs omits it; otherwise it refuses before deletion with code InvalidResponse (exit 1); run it again.
+
 ACL associations require explicit, nonempty, valid, unique subnet IDs.
 Null or invalid association elements cannot authorize subnet deletion.
 
@@ -419,7 +421,7 @@ vngcloud network delete-virtual-ip-address --virtual-ip-address-id <virtual-ip-a
 
 Kind: Write, destructive.
 
-Reads the VPC and lists its subnets. Refuses before deletion when a VPC still has a server, a volume, or a subnet; delete the subnets first. Even once every subnet is gone, the server keeps refusing the VPC's own delete with error code ResourceInUse for several minutes afterward; this command reads first every time, so a rerun once that window passes is safe.
+Reads the VPC and lists its subnets. Refuses before deletion when a VPC still has a server, a volume, or a subnet; delete the subnets first. Even once every subnet is gone, the server keeps refusing the VPC's own delete with error code ResourceInUse for several minutes afterward; this command reads first every time, so a rerun once that window passes is safe. The wait settles only on the vServer 404 that repeats the VPC ID; any other 404 or a redirect exits 1 with code NotSettled. The pre-delete read, the DELETE and the wait use one project and one credential; a change in either exits 1, with code NotSettled once the DELETE was sent.
 
 | Flag | Type | Required |
 |-|-|-|

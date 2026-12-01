@@ -35,6 +35,15 @@ func TestDecisionProbeRoutes(t *testing.T) {
 		{"monitor.synthetic.delete", routes.ProductMonitor, false},
 		{"vks.cluster.get", routes.ProductVKS, false},
 		{"vks.cluster.delete", routes.ProductVKS, false},
+		{"glb.lb.get", routes.ProductGLB, false},
+		{"glb.pool.list", routes.ProductGLB, false},
+		{"glb.pool.get", routes.ProductGLB, false},
+		{"glb.group.list", routes.ProductGLB, false},
+		{"glb.listener.list", routes.ProductGLB, false},
+		{"glb.listener.get", routes.ProductGLB, false},
+		{"glb.lb.delete", routes.ProductGLB, false},
+		{"glb.pool.delete", routes.ProductGLB, false},
+		{"glb.listener.delete", routes.ProductGLB, false},
 	} {
 		t.Run(string(tc.route), func(t *testing.T) {
 			target := DecisionTarget{Product: tc.product, Region: "han-1"}

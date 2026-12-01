@@ -26,7 +26,9 @@ type run struct {
 	creds []string
 	scope *transport.CredentialScope
 
-	internalError bool
+	decisions bool
+	lock      *transport.TargetLock
+	receipts  map[string]transport.DecisionEvidence
 }
 
 func (c *Client) newRun(op string) *run { return &run{c: c, op: op} }
@@ -142,15 +144,11 @@ func (r *run) decode(raw json.RawMessage, out any) error {
 func (r *run) get(ctx context.Context, url string, out any) error {
 	var raw json.RawMessage
 	var sent []string
-	r.internalError = false
-	observe := func(status int, body []byte) {
-		r.internalError = status == http.StatusInternalServerError && internalErrorEnvelope(body)
-	}
 	if r.tainted(url) {
 		return refuse("a request value contains a credential")
 	}
 	ctx = r.guard(ctx, url)
-	err := r.c.c.DoJSON(ctx, transport.Request{Operation: r.op, Method: http.MethodGet, URL: url, OK: []int{200}, NoRedirect: true, StrictJSON: true, Sensitive: true, WithholdMessage: wireProviderText, SentCredentials: &sent, ObserveErrorBody: observe}, &raw)
+	err := r.c.c.DoJSON(ctx, transport.Request{Operation: r.op, Method: http.MethodGet, URL: url, OK: []int{200}, NoRedirect: true, StrictJSON: true, Sensitive: true, WithholdMessage: wireProviderText, SentCredentials: &sent}, &raw)
 	r.remember(sent)
 	if errors.Is(err, errTaintedRequest) {
 		return refuse(errTaintedRequest.Error())
@@ -218,7 +216,7 @@ func (c *Client) vserverURL(project string, parts ...string) string {
 
 func (r *run) pools(ctx context.Context, glb string) ([]wirePool, error) {
 	var out []wirePool
-	if err := r.get(ctx, r.c.glbChildURL(glb, "global-pools"), &out); err != nil {
+	if err := r.read(ctx, readSpec{route: core.DecisionGLBPoolList, parents: []string{glb}, schema: poolSchema()}, r.c.glbChildURL(glb, "global-pools"), &out); err != nil {
 		return nil, err
 	}
 	if out == nil || !validIDs(out) {
@@ -229,7 +227,7 @@ func (r *run) pools(ctx context.Context, glb string) ([]wirePool, error) {
 
 func (r *run) listeners(ctx context.Context, glb string) ([]wireListener, error) {
 	var out []wireListener
-	if err := r.get(ctx, r.c.glbChildURL(glb, "global-listeners"), &out); err != nil {
+	if err := r.read(ctx, readSpec{route: core.DecisionGLBListenerList, parents: []string{glb}, schema: listenerSchema()}, r.c.glbChildURL(glb, "global-listeners"), &out); err != nil {
 		return nil, err
 	}
 	if out == nil || !validIDs(out) {
@@ -240,7 +238,7 @@ func (r *run) listeners(ctx context.Context, glb string) ([]wireListener, error)
 
 func (r *run) groups(ctx context.Context, glb, pool string) ([]wireGroup, error) {
 	var out []wireGroup
-	if err := r.get(ctx, r.c.glbChildURL(glb, "global-pools", pool, "pool-members"), &out); err != nil {
+	if err := r.read(ctx, readSpec{route: core.DecisionGLBGroupList, parents: []string{glb, pool}, schema: groupSchema()}, r.c.glbChildURL(glb, "global-pools", pool, "pool-members"), &out); err != nil {
 		return nil, err
 	}
 	if out == nil || !validIDs(out) {
@@ -251,7 +249,7 @@ func (r *run) groups(ctx context.Context, glb, pool string) ([]wireGroup, error)
 
 func (r *run) pool(ctx context.Context, glb, id string) (wirePool, error) {
 	var out wirePool
-	err := r.get(ctx, r.c.glbChildURL(glb, "global-pools", id), &out)
+	err := r.read(ctx, readSpec{route: core.DecisionGLBPoolGet, parents: []string{glb}, resource: id, schema: poolSchema()}, r.c.glbChildURL(glb, "global-pools", id), &out)
 	return out, err
 }
 
@@ -263,7 +261,7 @@ func (r *run) group(ctx context.Context, glb, pool, id string) (wireGroup, error
 
 func (r *run) listener(ctx context.Context, glb, id string) (wireListener, error) {
 	var out wireListener
-	err := r.get(ctx, r.c.glbChildURL(glb, "global-listeners", id), &out)
+	err := r.read(ctx, readSpec{route: core.DecisionGLBListenerGet, parents: []string{glb}, resource: id, schema: listenerSchema()}, r.c.glbChildURL(glb, "global-listeners", id), &out)
 	return out, err
 }
 
@@ -277,21 +275,4 @@ func validIDs[T interface{ rowID() string }](rows []T) bool {
 		seen[id] = true
 	}
 	return true
-}
-
-func internalErrorEnvelope(body []byte) bool {
-	if jsonresponse.Validate(body) != nil {
-		return false
-	}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(body, &fields) != nil {
-		return false
-	}
-	for key := range fields {
-		if key != "code" && strings.EqualFold(key, "code") {
-			return false
-		}
-	}
-	var code string
-	return json.Unmarshal(fields["code"], &code) == nil && code == "internal_error"
 }

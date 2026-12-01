@@ -217,13 +217,16 @@ func TestLoadBalancerDeletePoolInUseExitsResourceInUse(t *testing.T) {
 	var deleteCalled bool
 	fixture := newSvcFixture(map[string]func(http.ResponseWriter, *http.Request){
 		"/v2/proj-1/loadBalancers/lb-1/listeners": jsonHandler(http.StatusOK, `{"data":[{"uuid":"listener-1","defaultPoolId":"pool-1"}]}`),
-		"/v2/proj-1/loadBalancers/lb-1/pools/pool-1": func(_ http.ResponseWriter, r *http.Request) {
+		"/v2/proj-1/loadBalancers/lb-1":           jsonHandler(http.StatusOK, `{"data":{"uuid":"lb-1","progressStatus":"CREATED"}}`),
+		"/v2/proj-1/loadBalancers/lb-1/pools/pool-1": func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodDelete {
 				deleteCalled = true
+				return
 			}
+			jsonHandler(http.StatusOK, `{"data":{"uuid":"pool-1","progressStatus":"CREATED"}}`)(w, r)
 		},
 	})
-	root, _, stderr := newSvcRoot(t, fixture)
+	root, stderr := newDecisionSvcRoot(t, fixture)
 	root.SetArgs([]string{
 		"--region", "hcm-3", "--project-id", "proj-1", "loadbalancer", "delete-pool",
 		"--load-balancer-id", "lb-1", "--pool-id", "pool-1", "--yes", "--no-wait",
@@ -262,7 +265,7 @@ func TestLoadBalancerDeletePoolWithYesSendsDelete(t *testing.T) {
 			}
 		},
 	})
-	root, _, stderr := newSvcRoot(t, fixture)
+	root, stderr := newDecisionSvcRoot(t, fixture)
 	root.SetArgs([]string{
 		"--region", "hcm-3", "--project-id", "proj-1", "loadbalancer", "delete-pool",
 		"--load-balancer-id", "lb-1", "--pool-id", "pool-1", "--yes", "--no-wait",

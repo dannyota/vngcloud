@@ -79,6 +79,7 @@ func DoSignedDecision(ctx context.Context, client *http.Client, req Request, cre
 	scope.decisionSignedPair = pair
 	scope.decisionSignedPairBound = true
 	scope.mutationSent = true
+	scope.mutationSends++
 	scope.mu.Unlock()
 	var connecting, connected atomic.Bool
 	actual = actual.WithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GetConn: func(string) { connecting.Store(true) }, GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }}))

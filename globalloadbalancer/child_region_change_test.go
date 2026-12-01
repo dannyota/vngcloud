@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"danny.vn/vngcloud"
+	"danny.vn/vngcloud/internal/testutil"
 )
 
 func regionCatalogFixture(t *testing.T, name string) string {
@@ -28,15 +29,13 @@ func regionTestClient(t *testing.T, f *fixture, region string) *Client {
 			f.on(key, jsonBody(regionCatalogFixture(t, name)))
 		}
 	}
-	api := glbRoundTrip(func(r *http.Request) (*http.Response, error) {
+	api := testutil.DecisionHTTPClient(t, fxProject, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		clone := r.Clone(r.Context())
 		u := *r.URL
+		u.Path = strings.TrimPrefix(u.Path, "/glb-controller")
 		clone.URL = &u
-		clone.URL.Path = strings.TrimPrefix(u.Path, "/glb-controller")
-		w := httptest.NewRecorder()
 		f.ServeHTTP(w, clone)
-		return w.Result(), nil
-	})
+	})).Transport
 	auth := glbRoundTrip(func(r *http.Request) (*http.Response, error) {
 		w := httptest.NewRecorder()
 		switch {

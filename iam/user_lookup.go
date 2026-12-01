@@ -128,8 +128,9 @@ func (c *Client) confirmUser(ctx context.Context, id, username string, opts user
 	return user, nil
 }
 
-// guardReadJSON applies privacy only to the current read. The zero-option path
-// retains the request's existing capture and error behavior.
+// guardReadJSON applies privacy only to the current read, and refuses redirects
+// on it. The zero-option path retains the request's existing capture, error and
+// redirect behavior.
 func (c *Client) guardReadJSON(ctx context.Context, label string, req transport.Request, out any, options ...userReadOptions) error {
 	if len(options) == 0 {
 		return c.c.DoJSON(ctx, req, out)
@@ -137,6 +138,7 @@ func (c *Client) guardReadJSON(ctx context.Context, label string, req transport.
 	opts := guardUserReadOptions(options...)
 	var sent []string
 	defer func() { clear(sent) }()
+	req.NoRedirect = true
 	err := c.c.DoJSON(ctx, opts.request(req, &sent), out)
 	opts.collect(sent)
 	if err != nil {

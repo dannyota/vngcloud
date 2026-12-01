@@ -478,20 +478,17 @@ func TestUpdateListenerBusyPreWriteBoundExceeded(t *testing.T) {
 // --- DeleteListener ---
 
 func TestDeleteListenerSuccess(t *testing.T) {
-	var getCalls atomic.Int32
-	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var deleted atomic.Int32
+	c := newDecisionTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == listenerLBPath:
 			listenerLBHandler(w, r)
+		case r.Method == http.MethodGet && r.URL.Path == listenerLBPath+"/listeners" && deleted.Load() > 0:
+			_, _ = w.Write([]byte(`{"data":[{"uuid":"listener-other","progressStatus":"CREATED"}]}`))
 		case r.Method == http.MethodGet && r.URL.Path == listenerPath:
-			n := getCalls.Add(1)
-			if n == 1 {
-				_, _ = fmt.Fprintf(w, `{"data":{"uuid":%q,"progressStatus":%q}}`, listenerTestID, lbStatusCreated)
-				return
-			}
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(`{"message":"cannot get listener with id ` + listenerTestID + `"}`))
+			_, _ = fmt.Fprintf(w, `{"data":{"uuid":%q,"progressStatus":%q}}`, listenerTestID, lbStatusCreated)
 		case r.Method == http.MethodDelete:
+			deleted.Add(1)
 			w.WriteHeader(http.StatusAccepted)
 		default:
 			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
@@ -501,6 +498,20 @@ func TestDeleteListenerSuccess(t *testing.T) {
 
 	if _, err := c.DeleteListener(context.Background(), &DeleteListenerInput{LoadBalancerID: listenerTestLBID, ListenerID: listenerTestID}); err != nil {
 		t.Fatalf("DeleteListener() error = %v", err)
+	}
+}
+
+func TestDeleteListenerConfirmationNeedsAnOmittingList(t *testing.T) {
+	for _, tc := range childDeleteCases(listenerTestID) {
+		t.Run(tc.name, func(t *testing.T) {
+			runChildDeleteCase(t, tc, childDeleteTarget{
+				kind: "listener", lbPath: listenerLBPath, childPath: listenerPath, childID: listenerTestID,
+				call: func(c *Client) error {
+					_, err := c.DeleteListener(context.Background(), &DeleteListenerInput{LoadBalancerID: listenerTestLBID, ListenerID: listenerTestID})
+					return err
+				},
+			})
+		})
 	}
 }
 
@@ -547,7 +558,7 @@ func TestUpdateListenerRejectsBadCertificateIDsSendsNothing(t *testing.T) {
 func TestDeleteListenerWriteStatusesPassThrough(t *testing.T) {
 	for _, status := range []int{400, 404, 409, 500, 502, 503} {
 		var deletes atomic.Int32
-		c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c := newDecisionTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case r.Method == http.MethodGet && r.URL.Path == listenerLBPath:
 				listenerLBHandler(w, r)
@@ -563,8 +574,8 @@ func TestDeleteListenerWriteStatusesPassThrough(t *testing.T) {
 		}))
 		_, err := c.DeleteListener(context.Background(), &DeleteListenerInput{LoadBalancerID: listenerTestLBID, ListenerID: listenerTestID})
 		var apiErr *vngcloud.APIError
-		if !errors.As(err, &apiErr) || apiErr.StatusCode != status {
-			t.Fatalf("status %d: err = %v, want *vngcloud.APIError with that status", status, err)
+		if !errors.As(err, &apiErr) || status == 404 && (apiErr.Code != "InvalidResponse" || vngcloud.IsNotFound(err)) || status != 404 && apiErr.StatusCode != status {
+			t.Fatalf("status %d: err = %v, want *vngcloud.APIError with that status (InvalidResponse for 404)", status, err)
 		}
 		if got := deletes.Load(); got != 1 {
 			t.Fatalf("status %d: DELETE calls = %d, want 1", status, got)

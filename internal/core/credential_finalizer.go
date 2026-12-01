@@ -2,6 +2,7 @@ package core
 
 import (
 	"errors"
+	"net/http"
 	"strconv"
 	"strings"
 
@@ -138,10 +139,18 @@ func FinalizeSnapshot(op string, scopeErr error, sent bool, resultErr *error, cl
 	if errors.Is(scopeErr, transport.ErrDecisionRevoked) {
 		cause = errors.Join(cause, transport.ErrDecisionRevoked)
 	}
+	message := "credential observation failed; response withheld"
 	if sent {
 		cause = errors.Join(ErrNotSettled, cause)
+		message = ErrNotSettled.Error() + ": " + message
 	}
-	*resultErr = &APIError{Operation: op, Code: "InvalidResponse", Message: "credential observation failed; response withheld", Err: &credentialOutcomeCause{safe: cause, original: *resultErr, invalidated: true}}
+	status, code := 0, "InvalidResponse"
+	var original *APIError
+	if !sent && errors.As(*resultErr, &original) && original.StatusCode == http.StatusUnauthorized && errors.Is(*resultErr, transport.ErrDecisionRevoked) {
+		status, code = http.StatusUnauthorized, "Unauthorized"
+		message = "request refused and the credential changed; response withheld"
+	}
+	*resultErr = &APIError{Operation: op, StatusCode: status, Code: code, Message: message, Err: &credentialOutcomeCause{safe: cause, original: *resultErr, invalidated: true}}
 	if clear != nil {
 		clear()
 	}

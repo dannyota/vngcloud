@@ -78,7 +78,7 @@ func TestComputeRemainingOperationsExhaustAtResponse(t *testing.T) {
 func TestDeleteServerExhaustsAtConfirmation(t *testing.T) {
 	ctx, scope := transport.WithCredentialScope(context.Background())
 	var writes, confirmations atomic.Int32
-	c, _, _ := newServerSecurityClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := newDecisionServerTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodDelete:
 			writes.Add(1)
@@ -92,7 +92,7 @@ func TestDeleteServerExhaustsAtConfirmation(t *testing.T) {
 			}
 			_, _ = w.Write([]byte(serverBody("ACTIVE")))
 		}
-	}), 0)
+	}))
 	out, err := c.DeleteServer(ctx, &DeleteServerInput{ServerID: "server-1"})
 	var api *core.APIError
 	if out != nil || writes.Load() != 1 || confirmations.Load() != 1 || !errors.Is(err, transport.ErrCredentialLimit) || !errors.Is(err, core.ErrNotSettled) || !errors.As(err, &api) || api.Code != "InvalidResponse" {

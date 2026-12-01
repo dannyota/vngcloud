@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"danny.vn/vngcloud/internal/core"
+	"danny.vn/vngcloud/internal/jsonresponse"
 	"danny.vn/vngcloud/internal/transport"
 )
 
@@ -23,21 +24,7 @@ type DeleteVolumeInput struct {
 // DeleteVolumeOutput carries no result fields.
 type DeleteVolumeOutput struct{}
 
-// DeleteVolume deletes a volume. It reads the volume first and refuses,
-// sending nothing, with ErrVolumeInUse when that read shows it IN-USE or
-// naming a server: an attached volume carries a workload, and must be
-// detached first. The server's own in-use refusal is the final guard for a
-// race this pre-check misses.
-//
-// DELETE is idempotent and keeps the transport's normal retries: a retried
-// delete that finds the volume already gone comes back as core.ErrNotFound.
-//
-// Without NoWait, DeleteVolume then waits up to 5 minutes, polling
-// GetVolume every 2 seconds, for a 404 or a read showing Status DELETED. If
-// a read instead shows ERROR, or the bound runs out, or a read or a sleep
-// fails, such as from a canceled ctx, the returned error wraps ErrFailed or
-// ErrNotSettled; a rerun is safe either way, since DeleteVolume always reads
-// first.
+// DeleteVolume deletes an unattached volume after verifying its state.
 func (c *Client) DeleteVolume(ctx context.Context, in *DeleteVolumeInput) (*DeleteVolumeOutput, error) {
 	const op = "volume.DeleteVolume"
 	if err := core.CheckRequired(op, in); err != nil {
@@ -47,58 +34,65 @@ func (c *Client) DeleteVolume(ctx context.Context, in *DeleteVolumeInput) (*Dele
 		return nil, err
 	}
 
-	current, raw, err := c.readVolume(ctx, &GetVolumeInput{VolumeID: in.VolumeID})
-	if err != nil {
-		return nil, err
-	}
-	if current.Volume.IsInUse() || current.Volume.ServerID != "" || len(current.Volume.ServerIDList) > 0 {
-		return nil, fmt.Errorf("%w: %s: volume %s is attached to a server; detach it first", ErrVolumeInUse, op, in.VolumeID)
-	}
-
-	if !knownDetachedVolume(raw) || (!current.Volume.IsAvailable() && !isVolumeError(current.Volume.Status)) {
-		return nil, invalidVolumeResponse(op)
-	}
-
-	projectID, err := c.c.RequireProjectID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	req := transport.Request{
-		Operation: op,
-		Method:    http.MethodDelete,
-		URL:       c.volumeURL("v2", []string{projectID, "volumes", in.VolumeID}, nil),
-		OK:        []int{202},
-	}
-	if err := c.c.DoJSON(ctx, req, nil); err != nil {
-		return nil, err
-	}
-	if in.NoWait {
+	return core.Scoped(ctx, op, core.WriteScope, func(ctx context.Context) (*DeleteVolumeOutput, error) {
+		projectID, err := c.c.RequireProjectID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		current, evidence, read, err := c.readVolumeDecision(ctx, op, in.VolumeID, projectID, nil)
+		if proof := evidence.Absence(); proof != nil {
+			return nil, core.DecisionNotFound(ctx, op, read, proof)
+		}
+		if err != nil {
+			return nil, err
+		}
+		volume := Volume{Status: current.Data.Status}
+		if volume.IsInUse() || current.Data.ServerID != nil && *current.Data.ServerID != "" || current.Data.ServerIDList != nil && len(*current.Data.ServerIDList) > 0 {
+			return nil, fmt.Errorf("%w: %s: volume %s is attached to a server; detach it first", ErrVolumeInUse, op, in.VolumeID)
+		}
+		if current.Data.ServerID == nil {
+			if _, err := transport.SelectSource(ctx, evidence, transport.ReplyField{Pointer: "/data/serverId"}); err != nil {
+				return nil, invalidVolumeResponse(op)
+			}
+		}
+		if current.Data.ServerIDList == nil || len(*current.Data.ServerIDList) != 0 || len(current.Data.ServerNameList) != 0 || (!volume.IsAvailable() && !isVolumeError(volume.Status)) {
+			return nil, invalidVolumeResponse(op)
+		}
+		url := c.volumeURL("v2", []string{projectID, "volumes", in.VolumeID}, nil)
+		write := transport.DecisionRequest{Route: core.DecisionVolumeDelete, Method: http.MethodDelete, URL: url, Target: read.Target, Schema: jsonresponse.ExactSchema{Open: true}}
+		lock, err := transport.BindTarget(ctx, []transport.DecisionEvidence{evidence}, write)
+		if err != nil {
+			return nil, err
+		}
+		write.Guard = lock
+		_, err = c.c.DoDecisionJSON(ctx, transport.Request{Operation: op, Method: http.MethodDelete, URL: url, OK: []int{http.StatusAccepted}, Decision: &write}, nil)
+		if err != nil {
+			return nil, err
+		}
+		if in.NoWait {
+			return &DeleteVolumeOutput{}, nil
+		}
+		if err := c.waitVolumeDeleted(ctx, op, projectID, in.VolumeID, lock); err != nil {
+			return &DeleteVolumeOutput{}, err
+		}
 		return &DeleteVolumeOutput{}, nil
-	}
-	if err := c.waitVolumeDeleted(ctx, op, in.VolumeID); err != nil {
-		return &DeleteVolumeOutput{}, err
-	}
-	return &DeleteVolumeOutput{}, nil
+	})
 }
 
-// waitVolumeDeleted is DeleteVolume's post-delete wait unless NoWait is set:
-// it reads volumeID with GetVolume until that read reports NotFound or
-// Status DELETED (settled), or ERROR (failed); any other status keeps it
-// polling.
-func (c *Client) waitVolumeDeleted(ctx context.Context, op, volumeID string) error {
+func (c *Client) waitVolumeDeleted(ctx context.Context, op, projectID, volumeID string, lock *transport.TargetLock) error {
 	err := poll(ctx, c.now, c.sleep,
 		func(ctx context.Context) (bool, error) {
-			out, err := c.GetVolume(ctx, &GetVolumeInput{VolumeID: volumeID})
+			out, evidence, descriptor, err := c.readVolumeDecision(ctx, op, volumeID, projectID, lock)
+			if proof := evidence.Absence(); proof != nil && proof.Matches(ctx, descriptor, transport.Absent) {
+				return true, nil
+			}
 			if err != nil {
-				if core.IsNotFound(err) {
-					return true, nil
-				}
 				return true, err
 			}
 			switch {
-			case isVolumeDeleted(out.Volume.Status):
+			case isVolumeDeleted(out.Data.Status):
 				return true, nil
-			case isVolumeError(out.Volume.Status):
+			case isVolumeError(out.Data.Status):
 				return true, fmt.Errorf("%w: %s: volume %s is ERROR", ErrFailed, op, volumeID)
 			default:
 				return false, nil

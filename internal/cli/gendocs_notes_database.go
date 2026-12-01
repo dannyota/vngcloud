@@ -9,6 +9,6 @@ func init() {
 		"The create is sent once and never resent. It waits up to 30 minutes for ACTIVE, treating a 404 right after the create as not yet visible. " +
 		"On NotSettled or WriteFailed the partial output on stdout holds only the instance ID, when one is known; inspect inventory and billing before another mutation. Deleting does not promise a refund."
 	docOpNotes["database delete-database-instance"] = "Requires --yes. Refuses, sending nothing, unless the instance is an ACTIVE MySQL instance that is not shared, is in the selected project and a database zone of this region, and has no backups and no replicas. " +
-		"Sends no final backup and no backup purge, and waits up to 30 minutes for confirmed absence; `Deleted` is true only after that. Deleting does not promise a refund. " +
+		"Sends one guarded delete with no final backup and no backup purge, and waits up to 30 minutes for a DELETED state or a 404 with the observed not-found shape; any other 404 is NotSettled. A missing instance at the first read is NotFound only with that shape. `Deleted` is true only after that. Deleting does not promise a refund. " +
 		"On NotSettled the partial output holds the instance ID; inspect inventory and billing before another mutation."
 }

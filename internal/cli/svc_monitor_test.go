@@ -17,8 +17,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"danny.vn/vngcloud"
 	"danny.vn/vngcloud/internal/core"
+	"danny.vn/vngcloud/internal/testutil"
 	"danny.vn/vngcloud/monitor"
 )
 
@@ -2732,7 +2735,7 @@ func TestMonitorQuotaLifecycleCommands(t *testing.T) {
 				}
 				t.Run(command+"/"+kind+"/"+format, func(t *testing.T) {
 					fixture, mutations, id := monitorLifecycleFixture(t, kind, deleting, status)
-					root, stdout, _ := newSvcRoot(t, fixture)
+					root, stdout, _ := monitorDecisionRoot(t, fixture)
 					args := []string{"--region", "hcm-3", "--output", format, "monitor", command, "--kind", kind, "--expected-quota-id", id}
 					if deleting {
 						args = append(args, "--yes")
@@ -2815,7 +2818,7 @@ func TestMonitorQuotaLifecycleErrors(t *testing.T) {
 				for _, format := range []string{"json", "table", "text"} {
 					t.Run(fmt.Sprintf("%s/%t/%d/%s", kind, deleting, status, format), func(t *testing.T) {
 						fixture, mutations, id := monitorLifecycleFixture(t, kind, deleting, status)
-						root, stdout, stderr := newSvcRoot(t, fixture)
+						root, stdout, stderr := monitorDecisionRoot(t, fixture)
 						command := "set-notification-quota-auto-renew"
 						flags := []string{"--kind", kind, "--enabled=false"}
 						if kind == "synthetic" {
@@ -2836,13 +2839,16 @@ func TestMonitorQuotaLifecycleErrors(t *testing.T) {
 						if status == 404 {
 							wantExit = 4
 						}
+						if deleting && status == 404 {
+							code, wantExit = "NotSettled", 1
+						}
 						if err == nil || classify(err).Code != code || exitCode(err) != wantExit || mutations.Load() != 1 {
 							t.Fatalf("err=%v code=%s exit=%d writes=%d", err, classify(err).Code, exitCode(err), mutations.Load())
 						}
 						if strings.Contains(err.Error()+stdout.String()+stderr.String(), "withheld-peer-value") {
 							t.Fatal("peer text exposed")
 						}
-						if status == 502 && (!strings.Contains(stdout.String(), "sent") || !strings.Contains(stdout.String(), id)) {
+						if (status == 502 || deleting && status == 404) && (!strings.Contains(stdout.String(), "sent") || !strings.Contains(stdout.String(), id)) {
 							t.Fatalf("partial output lost: %s", stdout)
 						}
 						if kind == "synthetic" && status == 400 && fixture.requestCount() != 6 {
@@ -2921,7 +2927,7 @@ func TestMonitorQuotaLifecycleExpectedID(t *testing.T) {
 			}
 			t.Run(fmt.Sprintf("%s/%t", kind, deleting), func(t *testing.T) {
 				fixture, writes, _ := monitorLifecycleFixture(t, kind, deleting, 200)
-				root, _, _ := newSvcRoot(t, fixture)
+				root, _, _ := monitorDecisionRoot(t, fixture)
 				command := "set-notification-quota-auto-renew"
 				flags := []string{"--kind", kind, "--enabled=false"}
 				if kind == "synthetic" {
@@ -3039,4 +3045,12 @@ func TestMonitorSMSCommands(t *testing.T) {
 			}
 		}
 	}
+}
+
+func monitorDecisionRoot(t *testing.T, fixture *svcFixture) (*cobra.Command, *bytes.Buffer, *bytes.Buffer) {
+	t.Helper()
+	withCleanEnv(t)
+	withTestOptions(t, vngcloud.WithHTTPClient(testutil.DecisionHTTPClient(t, "proj-1", fixture.mux)), vngcloud.WithStaticToken("test-token"), vngcloud.WithRetry(3, time.Millisecond))
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	return newRootCmd(strings.NewReader(""), stdout, stderr), stdout, stderr
 }

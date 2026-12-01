@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
-	"strings"
 	"time"
 
 	"danny.vn/vngcloud/internal/core"
@@ -324,63 +323,53 @@ type DeleteVPCOutput struct{}
 // ErrFailed or ErrNotSettled; a rerun is safe either way, since DeleteVPC
 // always reads first.
 func (c *Client) DeleteVPC(ctx context.Context, in *DeleteVPCInput) (*DeleteVPCOutput, error) {
-	const op = "network.DeleteVPC"
-	if err := core.CheckRequired(op, in); err != nil {
-		return nil, err
-	}
-	if err := core.CheckPathID(op, "VPCID", in.VPCID); err != nil {
-		return nil, err
-	}
+	return core.Scoped(ctx, "network.DeleteVPC", core.WriteScope, func(ctx context.Context) (*DeleteVPCOutput, error) {
+		const op = "network.DeleteVPC"
+		if err := core.CheckRequired(op, in); err != nil {
+			return nil, err
+		}
+		if err := core.CheckPathID(op, "VPCID", in.VPCID); err != nil {
+			return nil, err
+		}
 
-	current, err := c.GetVPC(ctx, &GetVPCInput{VPCID: in.VPCID})
-	if err != nil {
-		return nil, err
-	}
-	if current.VPC.ServerCount > 0 || current.VPC.VolumeCount > 0 {
-		return nil, fmt.Errorf("%w: %s: VPC %s has %d server(s) and %d volume(s); delete them first",
-			ErrInUse, op, in.VPCID, current.VPC.ServerCount, current.VPC.VolumeCount)
-	}
-	subnets, err := c.ListSubnetsByVPC(ctx, &ListSubnetsByVPCInput{VPCID: in.VPCID})
-	if err != nil {
-		return nil, err
-	}
-	if len(subnets.Items) > 0 {
-		return nil, fmt.Errorf("%w: %s: VPC %s has %d subnet(s); delete them first", ErrInUse, op, in.VPCID, len(subnets.Items))
-	}
+		preflight, err := c.readVPCPreflight(ctx, in.VPCID)
+		if err != nil {
+			return nil, err
+		}
+		if current := preflight.vpc; current.ServerCount > 0 || current.VolumeCount > 0 {
+			return nil, fmt.Errorf("%w: %s: VPC %s has %d server(s) and %d volume(s); delete them first",
+				ErrInUse, op, in.VPCID, current.ServerCount, current.VolumeCount)
+		}
+		subnets, err := c.ListSubnetsByVPC(ctx, &ListSubnetsByVPCInput{VPCID: in.VPCID})
+		if err != nil {
+			return nil, err
+		}
+		if len(subnets.Items) > 0 {
+			return nil, fmt.Errorf("%w: %s: VPC %s has %d subnet(s); delete them first", ErrInUse, op, in.VPCID, len(subnets.Items))
+		}
 
-	projectID, err := c.c.RequireProjectID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	req := transport.Request{
-		Operation: op,
-		Method:    http.MethodDelete,
-		URL:       c.networkURL([]string{projectID, "networks", in.VPCID}, nil),
-		OK:        []int{200},
-	}
-	if err := c.c.DoJSON(ctx, req, nil); err != nil {
-		return nil, wrapVPCContainsSubnet(op, in.VPCID, err)
-	}
-	if in.NoWait {
+		if err := c.requireBoundProject(ctx, op, preflight.bound.project); err != nil {
+			return nil, err
+		}
+		binding, err := c.sendDelete(ctx, op, core.DecisionVPCDelete, "networks", in.VPCID, http.StatusOK, preflight.evidence, preflight.bound)
+		if err != nil {
+			return nil, wrapVPCContainsSubnet(op, in.VPCID, err)
+		}
+		if in.NoWait {
+			return &DeleteVPCOutput{}, nil
+		}
+		if err := c.waitVPCDeleted(ctx, op, binding, in.VPCID); err != nil {
+			return &DeleteVPCOutput{}, err
+		}
 		return &DeleteVPCOutput{}, nil
-	}
-	if err := c.waitVPCDeleted(ctx, op, in.VPCID); err != nil {
-		return &DeleteVPCOutput{}, err
-	}
-	return &DeleteVPCOutput{}, nil
+	})
 }
 
-// wrapVPCContainsSubnet rewraps err with ErrInUse when it is a
-// *core.APIError whose message contains "contains the subnet"
-// (case-insensitive): the server keeps refusing a VPC delete for minutes
-// after the last subnet's delete leaves the VPC's subnet list, so the
-// message tells the caller a rerun once that window passes is safe. Any
-// other error passes through unchanged.
 func wrapVPCContainsSubnet(op, vpcID string, err error) error {
-	var apiErr *core.APIError
-	if errors.As(err, &apiErr) && strings.Contains(strings.ToLower(apiErr.Message), "contains the subnet") {
+	var refusal *transport.DecisionRefusal
+	if errors.As(err, &refusal) && refusal.Class == transport.InUse {
 		return fmt.Errorf("%w: %s: VPC %s: %w; a subnet deleted in the last 15 minutes can still block this delete, a rerun is safe",
-			ErrInUse, op, vpcID, apiErr)
+			ErrInUse, op, vpcID, err)
 	}
 	return err
 }
@@ -432,17 +421,17 @@ func (c *Client) waitVPCActive(ctx context.Context, op, vpcID string) (*VPC, err
 // waitVPCDeleted is DeleteVPC's post-delete wait unless NoWait is set: it
 // reads vpcID with GetVPC until that read reports NotFound (settled) or the
 // VPC's Status is vpcStatusError; any other read keeps it polling.
-func (c *Client) waitVPCDeleted(ctx context.Context, op, vpcID string) error {
+func (c *Client) waitVPCDeleted(ctx context.Context, op string, binding deleteBinding, vpcID string) error {
 	err := poll(ctx, c.now, c.sleep, vpcPollInterval, vpcDeleteBound,
 		func(ctx context.Context) (bool, error) {
-			out, err := c.GetVPC(ctx, &GetVPCInput{VPCID: vpcID})
+			status, err := c.readVPCStatusForDecision(ctx, binding, vpcID)
 			if err != nil {
 				if core.IsNotFound(err) {
 					return true, nil
 				}
 				return true, err
 			}
-			if out.VPC.Status == vpcStatusError {
+			if status == vpcStatusError {
 				return true, fmt.Errorf("%w: %s: VPC %s is ERROR", ErrFailed, op, vpcID)
 			}
 			return false, nil

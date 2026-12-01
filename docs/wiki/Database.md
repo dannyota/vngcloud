@@ -96,9 +96,12 @@ proven from the complete instance list: every page is read, the list's
 once, and a listed row that carries a different `projectId` refuses. Missing or
 inconsistent paging metadata (`size`, `totalPages`, `totalElements`), or a
 total that differs from the rows read, refuses. A detail `projectId`, when
-present, must match too. A different project or an unknown zone is refused. It then sends one delete with no final
+present, must match too. A different project or an unknown zone is refused. The first read verifies
+the caller; a 404 there is `NotFound` only with the observed not-found shape
+(JSON `code` 404, `message` `not_found`, one `errors` item `Resource not
+found`), and any other 404 refuses, sending nothing. It then sends one delete as a guarded write, with no final
 backup and no backup purge, accepts any 2xx reply except one echoing a
-credential or an explicit `success: false` row, and waits up to 30 minutes for
-a 404 or a `DELETED` state; redirects are never followed. `Deleted` is true only after that. A timeout or unknown state
+credential, an explicit `success: false` row or a reply that is not a JSON object with an optional `data` array, and waits up to 30 minutes for
+a `DELETED` state or a 404 with that shape; any other 404 returns `database.ErrNotSettled`, and redirects are never followed. These reads need the built-in endpoints. `Deleted` is true only after that. A timeout or unknown state
 returns `database.ErrNotSettled` with the ID. Deleting does not promise a
 refund.

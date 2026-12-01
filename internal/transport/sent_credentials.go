@@ -168,7 +168,14 @@ func (r *Request) authorizeCredential(ctx context.Context, credential string, ac
 		r.decisionPublication.dispatchSequence = scope.decisionReceiptSequence
 	}
 	if !r.SideEffectFree && r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
+		if u := r.mutationUndo; u != nil {
+			if u.sends == 0 {
+				u.priorSends, u.priorSent = scope.mutationSends, scope.mutationSent
+			}
+			u.sends++
+		}
 		scope.mutationSent = true
+		scope.mutationSends++
 	}
 	return scope.mu.Unlock, nil
 }
@@ -223,4 +230,24 @@ func (c *Client) DoRaw(ctx context.Context, req Request) (int, string, []byte, e
 		return status, "", nil, observeErr
 	}
 	return status, contentType, body, err
+}
+
+type mutationUndo struct {
+	sends      int
+	priorSends int
+	priorSent  bool
+}
+
+func (u *mutationUndo) restore(scope *CredentialScope) bool {
+	if u == nil || scope == nil {
+		return false
+	}
+	scope.mu.Lock()
+	defer scope.mu.Unlock()
+	if u.sends != 1 || u.priorSends != 0 || u.priorSent || scope.mutationSends != 1 {
+		return false
+	}
+	scope.mutationSent = false
+	scope.mutationSends = 0
+	return true
 }

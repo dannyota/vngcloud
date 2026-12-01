@@ -6,13 +6,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"danny.vn/vngcloud"
+	"danny.vn/vngcloud/internal/testutil"
 )
 
 const testPassword = "Canarycanarycanary1"
@@ -59,6 +59,7 @@ func (f *fakeClock) Sleep(ctx context.Context, d time.Duration) error {
 }
 
 type harness struct {
+	hook     func(*http.Request) *http.Response
 	t        *testing.T
 	client   *Client
 	clock    *fakeClock
@@ -120,30 +121,46 @@ func newHarness(t *testing.T, handler func(w http.ResponseWriter, r *http.Reques
 	return newHarnessOpts(t, handler, true, extra...)
 }
 
+func newHarnessWithHook(t *testing.T, handler func(w http.ResponseWriter, r *http.Request, h *harness), hook func(*http.Request) *http.Response) *harness {
+	t.Helper()
+	return newHarnessBuilt(t, handler, true, hook)
+}
+
 func newHarnessOpts(t *testing.T, handler func(w http.ResponseWriter, r *http.Request, h *harness), withProject bool, extra ...vngcloud.LoadOption) *harness {
 	t.Helper()
-	h := &harness{t: t, clock: &fakeClock{now: time.Unix(1000, 0)}}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
+	return newHarnessBuilt(t, handler, withProject, nil, extra...)
+}
+
+func newHarnessBuilt(t *testing.T, handler func(w http.ResponseWriter, r *http.Request, h *harness), withProject bool, hook func(*http.Request) *http.Response, extra ...vngcloud.LoadOption) *harness {
+	t.Helper()
+	h := &harness{t: t, hook: hook, clock: &fakeClock{now: time.Unix(1000, 0)}}
+	record := func(r *http.Request, body string) {
 		h.mu.Lock()
-		h.requests = append(h.requests, recorded{r.Method, r.URL.Path, r.URL.RawQuery, r.Header.Clone(), string(body)})
+		h.requests = append(h.requests, recorded{r.Method, r.URL.Path, r.URL.RawQuery, r.Header.Clone(), body})
 		h.mu.Unlock()
-		handler(w, r, h)
-	}))
-	t.Cleanup(server.Close)
-	target, err := url.Parse(server.URL)
-	if err != nil {
-		t.Fatal(err)
 	}
+	loopback := testutil.DecisionHTTPClient(t, "project-1", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if strings.HasPrefix(r.URL.Path, "/vdb/") {
+			clone := r.Clone(r.Context())
+			u := *r.URL
+			u.Path = strings.TrimPrefix(u.Path, "/vdb")
+			clone.URL = &u
+			r = clone
+		}
+		record(r, string(body))
+		handler(w, r, h)
+	})).Transport
 	api := roundTrip(func(r *http.Request) (*http.Response, error) {
-		clone := r.Clone(r.Context())
-		u := *r.URL
-		clone.URL = &u
-		clone.URL.Scheme = target.Scheme
-		clone.URL.Host = target.Host
-		clone.URL.Path = strings.TrimPrefix(clone.URL.Path, "/vdb")
-		clone.Host = target.Host
-		return server.Client().Transport.RoundTrip(clone)
+		if h.hook != nil {
+			if resp := h.hook(r); resp != nil {
+				return resp, nil
+			}
+		}
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/vserver/iam-vserver-gateway/v1/projects") {
+			record(r, "")
+		}
+		return loopback.RoundTrip(r)
 	})
 	if withProject {
 		extra = append(extra, vngcloud.WithProjectID("project-1"))
@@ -208,6 +225,8 @@ func validCreateInput() *CreateDatabaseInstanceInput {
 	return &CreateDatabaseInstanceInput{Name: "demo-db", ZoneID: "zone-1", FlavorID: 211, StorageTypeID: "Gen2-NVMe2-IOPS3000", StorageSize: 20, VPCID: "vpc-1", SubnetID: "subnet-1", DatabaseName: "appdb", Username: "admin_user", Password: testPassword}
 }
 
+const notFoundBody = `{"code":404,"message":"not_found","errors":[{"message":"Resource not found","fieldError":null,"typeError":null,"action":null,"request":null}]}`
+
 const createReply = `{"code":200,"message":"ok","data":[{"resourceId":"db-1","orderId":"order-1","orderUrl":""}]}`
 
 type script struct {
@@ -216,6 +235,7 @@ type script struct {
 	detailDefault string
 	del           func(w http.ResponseWriter, r *http.Request)
 	backups       string
+	backupsStatus int
 	details       int
 	list          func(w http.ResponseWriter, r *http.Request)
 }
@@ -245,6 +265,10 @@ func (s *script) handler() func(http.ResponseWriter, *http.Request, *harness) {
 			}
 			writeJSON(w, 200, listPage("project-1", 1, 1, 1, "db-1"))
 		case r.URL.Path == pathBackups:
+			if s.backupsStatus != 0 {
+				writeJSON(w, s.backupsStatus, notFoundBody)
+				return
+			}
 			if s.backups != "" {
 				writeJSON(w, 200, s.backups)
 				return
@@ -267,7 +291,24 @@ func (s *script) handler() func(http.ResponseWriter, *http.Request, *harness) {
 				return
 			}
 			if body == "404" {
+				writeJSON(w, 404, notFoundBody)
+				return
+			}
+			if body == "404-lookalike" {
 				writeJSON(w, 404, `{"code":404,"message":"not found"}`)
+				return
+			}
+			if body == "404-text" {
+				w.WriteHeader(404)
+				_, _ = io.WriteString(w, "Resource not found")
+				return
+			}
+			if body == "404-reflected" {
+				writeJSON(w, 404, strings.Replace(notFoundBody, "Resource not found", "bearer-synthetic", 1))
+				return
+			}
+			if body == "404-oversized" {
+				writeJSON(w, 404, strings.Replace(notFoundBody, "Resource not found", strings.Repeat("x", 2<<20), 1))
 				return
 			}
 			writeJSON(w, 200, body)

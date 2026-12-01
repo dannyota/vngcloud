@@ -333,7 +333,7 @@ rather than retrying blind; a key found that way after a failed
 a 400 "Cannot get ssh key with id \<id\>" from the server, not a 404;
 `DeleteSSHKey` recognizes that message and returns
 `vngcloud.IsNotFound(err) == true` for it, same as any other unknown-id
-response. `GetSSHKey` on an unknown id gets a 200 with an empty object
+response. `DeleteSSHKey` refuses a redirect and never requests its target. `GetSSHKey` on an unknown id gets a 200 with an empty object
 rather than a 404 or 400; `GetSSHKey` treats that the same way, returning
 `vngcloud.IsNotFound(err) == true` instead of an empty `SSHKey`.
 

@@ -24,8 +24,8 @@ type DecisionRequest struct {
     SourceSlots []SourceSlot
     Sources []SourceBinding
     ReplyFields []ReplyField
-    Guard *TargetLock
-    AbsenceRule string
+    Guard, Pin *TargetLock
+    AbsenceRule, RefusalRule string
     BeforeProbe func(context.Context) error
 }
 type DecisionEvidence struct { /* private */ }
@@ -35,7 +35,14 @@ func BindTarget(context.Context, []DecisionEvidence, DecisionRequest) (*TargetLo
 type InventoryScan struct { /* private */ }
 func VerifyInventoryScan(context.Context, []DecisionEvidence, [][]string) (InventoryScan, error)
 func (*TargetLock) BindCreatedID(ctx context.Context, acceptance DecisionEvidence, baseline, after InventoryScan, source Source) (string, error)
+func (*Client) CheckLockCredential(ctx context.Context, operation string, lock *TargetLock) error
 ```
+
+`Pin` keeps a read whose target differs from the lock's, such as a
+child-list confirmation, on the lock's bearer: before every send, including
+the resend after a 401 refresh, a different bearer refuses with sticky
+`ErrDecisionRevoked`. `Guard` requests get the same refusal.
+`CheckLockCredential` applies that test without sending.
 
 Use `core.Scoped` and `DoDecisionJSON`; legacy entry points refuse descriptors.
 Pin method, scheme, authority, `Host`, escaped path, raw query, empty-query
@@ -85,9 +92,10 @@ type DecisionRoute struct {
     ProjectNamespace routes.Product
     Probes []ProbeKind
     NeedsGuard, Once, Idempotent, SideEffectFree bool
-    EmptySuccess []int
+    EmptySuccess, OpaqueSuccess []int
     MaxPages, MaxRows int
     Absence *AbsenceRule
+    Refusal *RefusalRule
     Create *CreateRule
 }
 type CreateRule struct {
@@ -117,6 +125,15 @@ method and flags for retries and mutation accounting. VKS DELETE sets `Once`.
 `AllowEmptyBody` must match it, and a bodyless reply on any other status or
 route is `InvalidResponse`. Its receipt carries the route, target and status
 only, so it can accept a write but never supply an ID or a source.
+`OpaqueSuccess` lists the statuses whose body is read within the cap and
+screened but never decoded; the request takes no output value, and the
+receipt is unprojected and never a preflight. Only `NeedsGuard` rows may set
+it, without overlapping `EmptySuccess`, for writes whose success body is
+unrecorded. `Refusal *RefusalRule` classifies a screened 4xx body of an
+evidenced provider refusal into a closed `RefusalClass` (`InUse`, `Busy`,
+`Conflict`); the request names the rule, and transport returns a typed
+`*DecisionRefusal` with status and class only. Other non-2xx replies stay
+body-less errors.
 
 `ParentIDs` holds the validated path IDs other than the project and the
 resource, in URL order from left to right; a region UUID in the path is the
@@ -127,9 +144,19 @@ without a row refuses.
 | Resource method and path | Identity | Probes |
 |-|-|-|
 | vServer GET `v1/projects` | Principal | Caller, Project |
-| vServer GET/DELETE `v2/{project}/volumes/{id}` | Principal | Caller, Project |
-| Monitor GET/DELETE `billing-api/v1/synthetic/quota` | Principal | Caller |
+| vServer GET/DELETE `v2/{project}/volumes/{id}` and `servers/{id}` | Principal | Caller, Project |
+| vServer GET/DELETE `v2/{project}/networks/{id}`, `route-table/{id}` | Principal | Caller, Project |
+| vLB GET/DELETE `v2/{project}/loadBalancers/{id}`, `listeners/{id}`, `pools/{id}`; GET its `listeners` and `pools` | Principal | Caller, Project |
+| vDB GET `vdb-relational/v1/database-instances/id/{id}` and its delete POST | Principal | Caller |
+| GLB GET/DELETE `v1/global-load-balancers/{id}`, GET/DELETE its pools and listeners, GET its pool, group and listener lists | Principal | Caller |
+| Monitor GET/DELETE `billing-api/v1/{synthetic,email,sms}/quota` | Principal | Caller |
 | VKS GET/DELETE `v1/clusters/{id}` | Same credential | Caller |
+
+Absence rules follow the [evidence](decision-reads-evidence.md): vServer and
+vLB detail use one `message`-only 404 rule that names the requested ID, vDB
+its exact error envelope, GLB parent the `global_load_balancer_not_found`
+code with a JSON media type, and VKS an empty 404. Child rows carry no
+absence rule; child deletes settle from the complete parent list.
 
 Match exact paths, query and selectors against default endpoints. Require
 DELETE guards and VKS default IAM-user auth. Unlisted routes refuse.
@@ -191,7 +218,7 @@ type AbsenceMatch uint8
 const ( NoAbsence AbsenceMatch = iota; AbsenceCandidate; Absent; CorroboratesAbsence )
 type AbsenceRule struct {
     Name string
-    Match func(status int, contentType string, body []byte) AbsenceMatch
+    Match func(status int, contentType string, body []byte, target DecisionTarget) AbsenceMatch
 }
 type AbsenceProof struct { /* private */ }
 func (*AbsenceProof) Error() string
@@ -207,7 +234,9 @@ is fixed and carries no status or sentinel.
 Only transport mints proof after direct, bounded, screened read and close.
 Bind it to the live scope, identity, descriptor and rule. Every HTTP 404 is
 an absence candidate. CDN detail and vStorage bucket detail and DELETE rows
-require their own registered classifier. Reject missing or wrong rule names
+require their own registered classifier. Transport passes the request's bound
+target, so a rule that needs the reply to name the resource checks
+`target.ResourceID`. Reject missing or wrong rule names
 before sending. Run the row's classifier before decoding success; unproven
 candidates return status zero and no provider code. See [wire rules][absence].
 The bucket error has closed `success`, `code` and optional string `errorMsg`.

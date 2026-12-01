@@ -84,7 +84,7 @@ func TestDecisionPreflightAuthPaths(t *testing.T) {
 			ctx, _ = transport.WithCredentialScope(ctx)
 			resourceURL := endpoints.DefaultMonitor + "billing-api/v1/synthetic/quota"
 			target := transport.DecisionTarget{Product: routes.ProductMonitor, Region: "han-1"}
-			descriptor := transport.DecisionRequest{Route: DecisionSyntheticGet, Method: http.MethodGet, URL: resourceURL, Target: target, Schema: jsonresponse.ExactSchema{Required: []string{"value"}}}
+			descriptor := transport.DecisionRequest{Route: DecisionSyntheticGet, Method: http.MethodGet, URL: resourceURL, Target: target, AbsenceRule: AbsenceSyntheticQuota, Schema: jsonresponse.ExactSchema{Required: []string{"value"}}}
 			var out struct {
 				Value string `json:"value"`
 			}

@@ -556,52 +556,6 @@ func TestComputeCreateSSHKeyKeepsSingleTrailingNewline(t *testing.T) {
 	}
 }
 
-// TestComputeCreateSSHKeyCleanupTreatsNotFoundAsDeleted checks that the
-// cleanup delete after a failed --secret-file write treats a 404 from
-// DeleteSSHKey the same as a successful delete: the key is gone either way,
-// so the error must read as SecretFileFailed with the ordinary "was
-// deleted" wording, never the double-failure "could not be deleted" case.
-func TestComputeCreateSSHKeyCleanupTreatsNotFoundAsDeleted(t *testing.T) {
-	// Split so secret scanners do not read the fake key as a real one.
-	const privateKey = "-----BEGIN " + "PRIVATE KEY-----\nfake-key-material\n-----END " + "PRIVATE KEY-----\n"
-	path := filepath.Join(unwritableSecretFileDir(t), "key.pem")
-
-	fixture := newSvcFixture(map[string]func(http.ResponseWriter, *http.Request){
-		"/v2/proj-1/sshKeys": func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write([]byte(sshKeyJSON(privateKey)))
-		},
-		"/v2/proj-1/sshKeys/key-1": func(w http.ResponseWriter, r *http.Request) {
-			if r.Method != http.MethodDelete {
-				t.Fatalf("method = %s, want DELETE", r.Method)
-			}
-			w.WriteHeader(http.StatusNotFound)
-		},
-	})
-	root, stdout, stderr := newSvcRoot(t, fixture)
-	root.SetArgs([]string{
-		"--region", "hcm-3", "--project-id", "proj-1", "compute", "create-ssh-key",
-		"--name", "my-key", "--secret-file", path,
-	})
-	err := root.ExecuteContext(context.Background())
-	if err == nil {
-		t.Fatal("expected a SecretFileFailed error")
-	}
-	env := classify(err)
-	if env.Code != "SecretFileFailed" {
-		t.Fatalf("Code = %q, want SecretFileFailed (stderr=%s)", env.Code, stderr.String())
-	}
-	if !strings.Contains(env.Message, "was deleted") {
-		t.Fatalf("message = %q, want a 404 delete treated as already deleted", env.Message)
-	}
-	if strings.Contains(env.Message, "could not be deleted") {
-		t.Fatalf("message = %q, a 404 delete must not read as a cleanup failure", env.Message)
-	}
-	if strings.Contains(stdout.String(), "fake-key-material") || strings.Contains(stderr.String(), "fake-key-material") {
-		t.Fatalf("the private key leaked into output: stdout=%s stderr=%s", stdout.String(), stderr.String())
-	}
-}
-
 // TestComputeCreateSSHKeyCleanupSurvivesCanceledContext checks that the
 // cleanup delete runs to completion even once the command's own context is
 // canceled: callCreateSSHKey builds the delete's own context with

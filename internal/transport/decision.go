@@ -35,7 +35,10 @@ type DecisionRequest struct {
 	Sources     []SourceBinding
 	ReplyFields []ReplyField
 	Guard       *TargetLock
+	// Pin refuses any send under a bearer other than its lock's.
+	Pin         *TargetLock
 	AbsenceRule string
+	RefusalRule string
 	BeforeProbe func(context.Context) error
 }
 
@@ -57,6 +60,7 @@ type decisionPublication struct {
 	absence          AbsenceMatch
 	verified         bool
 	accepted         bool
+	opaque           bool
 	credential       string
 	identity         VerifiedIdentity
 	dispatchSequence uint64
@@ -108,7 +112,7 @@ func (c *Client) DoDecisionJSON(ctx context.Context, req Request, out any) (Deci
 	var fields map[ReplyField]retainedSource
 	var size int
 	fieldsValid := true
-	if len(descriptor.ReplyFields) != 0 && publication.absence == NoAbsence && !empty {
+	if len(descriptor.ReplyFields) != 0 && publication.absence == NoAbsence && !empty && !publication.opaque {
 		fields, size, fieldsValid = retainSchemaDecisionFields(publication.body, descriptor.ReplyFields, descriptor.Schema)
 	}
 	var scanErr error
@@ -154,7 +158,7 @@ func (c *Client) DoDecisionJSON(ctx context.Context, req Request, out any) (Deci
 	publication.accepted = publication.absence == NoAbsence
 	route := c.decisionRoutes[descriptor.Route]
 	state := &decisionEvidenceState{scope: scope, target: descriptor.Target, request: descriptor, policy: route.Policy, identity: publication.identity, routes: c.decisionRoutes, route: descriptor.Route, credential: publication.credential, publication: publication, sequence: scope.decisionReceiptSequence, fields: fields}
-	if empty {
+	if empty || publication.opaque {
 		state.status = status
 		state.empty = true
 	}
@@ -171,14 +175,14 @@ func (c *Client) DoDecisionJSON(ctx context.Context, req Request, out any) (Deci
 }
 
 func rescreenDecisionPublication(req Request, credentials []string, publication *decisionPublication, out any) error {
-	if publication.absence != NoAbsence {
+	if publication.absence != NoAbsence || publication.opaque {
 		values := make(map[string]bool, len(credentials))
 		for _, value := range credentials {
 			if value != "" {
 				values[value] = true
 			}
 		}
-		if unsafeAbsenceBody(publication.body, values) {
+		if publication.opaque && unsafeResponseBounded(publication.body, values, false, 64) || !publication.opaque && unsafeAbsenceBody(publication.body, values) {
 			return decisionFailure(req, 0)
 		}
 		return nil
@@ -222,8 +226,24 @@ func cloneDecisionSchema(schema jsonresponse.ExactSchema, depth int) (jsonrespon
 func copyDecisionRoutes(routes map[DecisionRouteID]DecisionRoute) map[DecisionRouteID]DecisionRoute {
 	copied := make(map[DecisionRouteID]DecisionRoute, len(routes))
 	for id, route := range routes {
+		if len(route.OpaqueSuccess) != 0 {
+			if !route.NeedsGuard {
+				panic("opaque success requires a guarded decision route: " + string(id))
+			}
+			overlaps := false
+			for _, status := range route.OpaqueSuccess {
+				if slices.Contains(route.EmptySuccess, status) {
+					overlaps = true
+					break
+				}
+			}
+			if overlaps {
+				panic("opaque and empty success statuses overlap: " + string(id))
+			}
+		}
 		route.Probes = append([]ProbeKind(nil), route.Probes...)
 		route.EmptySuccess = append([]int(nil), route.EmptySuccess...)
+		route.OpaqueSuccess = append([]int(nil), route.OpaqueSuccess...)
 		if route.Create != nil {
 			create := *route.Create
 			create.Baseline = append([]DecisionRouteID(nil), create.Baseline...)
@@ -233,6 +253,10 @@ func copyDecisionRoutes(routes map[DecisionRouteID]DecisionRoute) map[DecisionRo
 		if route.Absence != nil {
 			absence := *route.Absence
 			route.Absence = &absence
+		}
+		if route.Refusal != nil {
+			refusal := *route.Refusal
+			route.Refusal = &refusal
 		}
 		copied[id] = route
 	}
@@ -266,7 +290,10 @@ func (c *Client) checkDecisionRoute(req Request, actual *http.Request) error {
 	if (route.Policy == VerifyPrincipal || route.Policy == SameCredential) && !validDecisionProbes(route.Probes) {
 		return decisionFailure(req, 0)
 	}
-	if req.decisionPublication == nil || (route.Absence == nil && req.Decision.AbsenceRule != "") || (route.Absence != nil && (route.Absence.Name == "" || route.Absence.Match == nil || req.Decision.AbsenceRule != route.Absence.Name)) {
+	if req.Decision.Pin != nil && (route.Policy != VerifyPrincipal && route.Policy != SameCredential || req.SkipAuth || req.APIKey != "") {
+		return decisionFailure(req, 0)
+	}
+	if req.decisionPublication == nil || (route.Absence == nil && req.Decision.AbsenceRule != "") || (route.Absence != nil && (route.Absence.Name == "" || route.Absence.Match == nil || req.Decision.AbsenceRule != route.Absence.Name)) || (route.Refusal == nil && req.Decision.RefusalRule != "") || (route.Refusal != nil && (route.Refusal.Name == "" || route.Refusal.Match == nil || req.Decision.RefusalRule != route.Refusal.Name)) {
 		return decisionFailure(req, 0)
 	}
 	switch {
@@ -348,6 +375,16 @@ func (c *Client) precheckDecision(ctx context.Context, req Request) error {
 }
 
 func (c *Client) decodeDecisionSuccess(ctx context.Context, req Request, status int, body []byte, out any) (int, error) {
+	if req.Decision != nil && containsStatus(c.decisionRoutes[req.Decision.Route].OpaqueSuccess, status) {
+		if out != nil || len(req.Decision.ReplyFields) != 0 {
+			return status, decisionFailure(req, 0)
+		}
+		if err := decisionScreen(ctx, req, body); err != nil {
+			return status, err
+		}
+		req.decisionPublication.opaque = true
+		return status, nil
+	}
 	if req.Decision != nil && len(body) == 0 && !containsStatus(c.decisionRoutes[req.Decision.Route].EmptySuccess, status) {
 		return status, decisionFailure(req, 0)
 	}

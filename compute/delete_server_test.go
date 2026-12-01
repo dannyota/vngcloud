@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"path"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"danny.vn/vngcloud"
+	"danny.vn/vngcloud/internal/core"
 )
 
 func serverBody(status string) string {
@@ -17,7 +19,7 @@ func serverBody(status string) string {
 
 func TestDeleteServerSendsDeleteAllVolumeFlag(t *testing.T) {
 	var deleteBody map[string]any
-	c := withInstantSleep(newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := withInstantSleep(newDecisionServerTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v2/project-1/servers/server-1":
 			_, _ = w.Write([]byte(serverBody("ACTIVE")))
@@ -39,12 +41,12 @@ func TestDeleteServerSendsDeleteAllVolumeFlag(t *testing.T) {
 
 func TestDeleteServerKeepsVolumesByDefault(t *testing.T) {
 	var deleted atomic.Bool
-	c := withInstantSleep(newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := withInstantSleep(newDecisionServerTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v2/project-1/servers/server-1":
 			if deleted.Load() {
 				w.WriteHeader(http.StatusNotFound)
-				_, _ = w.Write([]byte(`{"message":"not found"}`))
+				_, _ = w.Write([]byte(decisionMissingBody(path.Base(r.URL.Path))))
 				return
 			}
 			_, _ = w.Write([]byte(serverBody("ACTIVE")))
@@ -54,7 +56,7 @@ func TestDeleteServerKeepsVolumesByDefault(t *testing.T) {
 			_, _ = w.Write([]byte(`{"data":{"uuid":"volume-1","status":"AVAILABLE"}}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/v2/project-1/volumes/volume-2":
 			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(`{"message":"not found"}`))
+			_, _ = w.Write([]byte(decisionMissingBody(path.Base(r.URL.Path))))
 		case r.Method == http.MethodDelete:
 			deleted.Store(true)
 			w.WriteHeader(http.StatusAccepted)
@@ -75,12 +77,12 @@ func TestDeleteServerKeepsVolumesByDefault(t *testing.T) {
 
 func TestDeleteServerDeletesVolumesReportsAll(t *testing.T) {
 	var deleted atomic.Bool
-	c := withInstantSleep(newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := withInstantSleep(newDecisionServerTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v2/project-1/servers/server-1":
 			if deleted.Load() {
 				w.WriteHeader(http.StatusNotFound)
-				_, _ = w.Write([]byte(`{"message":"not found"}`))
+				_, _ = w.Write([]byte(decisionMissingBody(path.Base(r.URL.Path))))
 				return
 			}
 			_, _ = w.Write([]byte(serverBody("ACTIVE")))
@@ -102,7 +104,7 @@ func TestDeleteServerDeletesVolumesReportsAll(t *testing.T) {
 }
 
 func TestDeleteServerNoWaitNamesUnconfirmed(t *testing.T) {
-	c := withInstantSleep(newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := withInstantSleep(newDecisionServerTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v2/project-1/servers/server-1":
 			_, _ = w.Write([]byte(serverBody("ACTIVE")))
@@ -126,11 +128,11 @@ func TestDeleteServerNoWaitNamesUnconfirmed(t *testing.T) {
 
 func TestDeleteServerUnknownServerFailsFast(t *testing.T) {
 	var deleteCalled atomic.Bool
-	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := newDecisionServerTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet:
 			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(`{"message":"not found"}`))
+			_, _ = w.Write([]byte(decisionMissingBody(path.Base(r.URL.Path))))
 		case http.MethodDelete:
 			deleteCalled.Store(true)
 		}
@@ -145,7 +147,7 @@ func TestDeleteServerUnknownServerFailsFast(t *testing.T) {
 }
 
 func TestDeleteServerRequiredInput(t *testing.T) {
-	c := newTestClient(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	c := newDecisionServerTestClient(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Fatal("no request expected")
 	}))
 	if _, err := c.DeleteServer(context.Background(), &DeleteServerInput{}); !errors.Is(err, vngcloud.ErrInvalidInput) {
@@ -154,7 +156,7 @@ func TestDeleteServerRequiredInput(t *testing.T) {
 }
 
 func TestDeleteServerPathIDRejection(t *testing.T) {
-	c := newTestClient(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	c := newDecisionServerTestClient(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Fatal("no request expected")
 	}))
 	for _, bad := range []string{"..", ".", "/", "?"} {
@@ -167,7 +169,7 @@ func TestDeleteServerPathIDRejection(t *testing.T) {
 func TestDeleteServerStatuses(t *testing.T) {
 	for _, status := range []int{400, 404, 409, 500, 502, 503} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
-			c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			c := newDecisionServerTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case r.Method == http.MethodGet && r.URL.Path == "/v2/project-1/servers/server-1":
 					_, _ = w.Write([]byte(serverBody("ACTIVE")))
@@ -189,7 +191,7 @@ func TestDeleteServerStatuses(t *testing.T) {
 
 func TestDeleteServerWaitSettlesTo404(t *testing.T) {
 	getCalls := 0
-	c := withInstantSleep(newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := withInstantSleep(newDecisionServerTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v2/project-1/volumes/servers/server-1":
 			_, _ = w.Write([]byte(`[]`))
@@ -202,7 +204,7 @@ func TestDeleteServerWaitSettlesTo404(t *testing.T) {
 				return
 			}
 			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(`{"message":"not found"}`))
+			_, _ = w.Write([]byte(decisionMissingBody(path.Base(r.URL.Path))))
 		}
 	})))
 
@@ -212,7 +214,7 @@ func TestDeleteServerWaitSettlesTo404(t *testing.T) {
 }
 
 func TestDeleteServerWaitFailsOnError(t *testing.T) {
-	c := withInstantSleep(newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := withInstantSleep(newDecisionServerTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v2/project-1/volumes/servers/server-1":
 			_, _ = w.Write([]byte(`[]`))
@@ -230,7 +232,7 @@ func TestDeleteServerWaitFailsOnError(t *testing.T) {
 }
 
 func TestDeleteServerWaitBoundReached(t *testing.T) {
-	c := withInstantSleep(newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := withInstantSleep(newDecisionServerTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v2/project-1/volumes/servers/server-1":
 			_, _ = w.Write([]byte(`[]`))
@@ -252,7 +254,7 @@ func TestDeleteServerWaitBoundReached(t *testing.T) {
 // an empty Output: they still cost money either way, and the caller should
 // not have to re-derive them from the pre-delete list on its own.
 func TestDeleteServerWaitFailureNamesListedVolumes(t *testing.T) {
-	c := withInstantSleep(newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := withInstantSleep(newDecisionServerTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v2/project-1/volumes/servers/server-1":
 			_, _ = w.Write([]byte(`[{"uuid":"volume-1"},{"uuid":"volume-2"}]`))
@@ -277,7 +279,7 @@ func TestDeleteServerWaitFailureNamesListedVolumes(t *testing.T) {
 // true: a wait failure names the volumes as DeletedVolumeIDs instead, the
 // same field a settled delete would have used.
 func TestDeleteServerWaitFailureNamesDeletedVolumes(t *testing.T) {
-	c := withInstantSleep(newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := withInstantSleep(newDecisionServerTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v2/project-1/volumes/servers/server-1":
 			_, _ = w.Write([]byte(`[{"uuid":"volume-1"}]`))
@@ -303,12 +305,12 @@ func TestDeleteServerWaitFailureNamesDeletedVolumes(t *testing.T) {
 // billing.
 func TestDeleteServerKeptVolumeCountsUnlessNotFound(t *testing.T) {
 	var deleted atomic.Bool
-	c := withInstantSleep(newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := withInstantSleep(newDecisionServerTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v2/project-1/servers/server-1":
 			if deleted.Load() {
 				w.WriteHeader(http.StatusNotFound)
-				_, _ = w.Write([]byte(`{"message":"not found"}`))
+				_, _ = w.Write([]byte(decisionMissingBody(path.Base(r.URL.Path))))
 				return
 			}
 			_, _ = w.Write([]byte(serverBody("ACTIVE")))
@@ -335,7 +337,7 @@ func TestDeleteServerKeptVolumeCountsUnlessNotFound(t *testing.T) {
 // TestWaitServerDeletedPollParameters checks the literal interval and
 // bound waitServerDeleted passes to poll.
 func TestWaitServerDeletedPollParameters(t *testing.T) {
-	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := newDecisionServerTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(serverBody("DELETING")))
 	}))
 	var sleeps []time.Duration
@@ -347,7 +349,10 @@ func TestWaitServerDeletedPollParameters(t *testing.T) {
 		return ctx.Err()
 	}
 
-	if err := c.waitServerDeleted(context.Background(), "op", "server-1"); !errors.Is(err, ErrNotSettled) {
+	_, err := core.Scoped(context.Background(), "op", core.WriteScope, func(ctx context.Context) (*struct{}, error) {
+		return &struct{}{}, c.waitServerDeleted(ctx, "op", "project-1", "server-1", nil)
+	})
+	if !errors.Is(err, ErrNotSettled) {
 		t.Fatalf("err = %v, want ErrNotSettled", err)
 	}
 	if len(sleeps) != 120 {
@@ -356,7 +361,7 @@ func TestWaitServerDeletedPollParameters(t *testing.T) {
 }
 
 func TestDeleteServerNoWaitOmitsBootVolumeFromKept(t *testing.T) {
-	c := withInstantSleep(newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := withInstantSleep(newDecisionServerTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v2/project-1/servers/server-1":
 			_, _ = w.Write([]byte(`{"data":{"uuid":"server-1","status":"ACTIVE","bootVolumeId":"boot-1"}}`))

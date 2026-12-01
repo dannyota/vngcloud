@@ -19,7 +19,7 @@ func validID(op, field, value string) error {
 
 func (r *run) parent(ctx context.Context, glb string) (wireGLB, error) {
 	var got wireGLB
-	if err := r.get(ctx, r.c.glbChildURL(glb), &got); err != nil {
+	if err := r.read(ctx, readSpec{route: core.DecisionGLBGet, resource: glb, schema: parentSchema(), absence: core.GLBParentAbsenceRule}, r.c.glbChildURL(glb), &got); err != nil {
 		return got, err
 	}
 	if got.ID != glb || got.Type != "Layer 4" || !parentEligible(got.Status) || got.Package == "" {

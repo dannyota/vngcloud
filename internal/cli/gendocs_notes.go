@@ -71,7 +71,10 @@ const computeCreateSSHKeyNote = "Prefer import-ssh-key instead: it never has Gre
 	"an error message; the printed PrivateKey field always reads \"[redacted]\", and a SecretFile field names " +
 	"the path. --secret-file must not already exist, symlink included, checked before any request. If " +
 	"writing it fails after the create, the new key is deleted through the SDK and the command exits 1 with " +
-	"error code SecretFileFailed; if that delete also fails, the message names the key only by its ID."
+	"error code SecretFileFailed; if that delete also fails, the message names the key only by its ID. " +
+	"The key counts as deleted only when the delete succeeds or the service answers its 400 \"Cannot get " +
+	"ssh key with id <id>\" for that exact ID; a 404, a redirect or any other failure is reported as a failed delete, " +
+	"and no second delete is sent."
 
 // computeDeleteSSHKeyNote documents delete-ssh-key's own unverified case:
 // the flag table cannot show that a server might still reference the key.
@@ -229,7 +232,9 @@ const networkCreateSubnetNote = "--zone-id must name a zone enabled for the acco
 const networkDeleteVPCNote = "Reads the VPC and lists its subnets. Refuses before deletion when a VPC still has a server, a volume, or " +
 	"a subnet; delete the subnets first. Even once every subnet is gone, the server keeps refusing " +
 	"the VPC's own delete with error code ResourceInUse for several minutes afterward; this command " +
-	"reads first every time, so a rerun once that window passes is safe."
+	"reads first every time, so a rerun once that window passes is safe. The wait settles only on the " +
+	"vServer 404 that repeats the VPC ID; any other 404 or a redirect exits 1 with code NotSettled. The pre-delete read, the DELETE and the wait " +
+	"use one project and one credential; a change in either exits 1, with code NotSettled once the DELETE was sent."
 
 // networkEnableVPCPrivateDNSNote documents enable-vpc-private-dns's one-way
 // nature, its own timing, and why it needs --yes, since the flag table
@@ -255,8 +260,10 @@ const networkDeleteRouteTableNote = "Reads the table, its VPC, and every subnet 
 	"before deletion, with error code ResourceInUse when a subnet names this table, and with " +
 	"DefaultResource when this is the VPC's main route table and some subnet names no table at all, so it " +
 	"relies on this one; a main table no subnet relies on, including one with no subnets at all, deletes " +
-	"normally. Confirmed live: the DELETE settles on a 404 read about 5 seconds later. A repeat delete of an " +
-	"already-deleted table also returns NotFound."
+	"normally. Confirmed live: the DELETE settles on a 404 read about 5 seconds later; only the vServer reply " +
+	"that repeats the table ID counts, and any other 404 or a redirect exits 1 with code NotSettled, as does a change of project or " +
+	"credential after the DELETE was sent, and a change before it sends nothing. A repeat " +
+	"delete of an already-deleted table also returns NotFound."
 
 // networkChangeRouteNote documents the shared shape of add-route's and
 // remove-route's --yes requirement, pre-write wait, and read-merge write:
@@ -469,7 +476,7 @@ var docOpNotes = map[string]string{
 	"containerregistry create-user":           containerRegistryCreateUserNote,
 	"containerregistry delete-user":           containerRegistryDeleteUserNote,
 	"globalloadbalancer create-load-balancer": "Requires --yes. Automated payment holds credits for a prepaid three-day forecast; a recorded GNLB_4000 create held 176,000 VND (billing get-balances CashHolding), and deleting the load balancer did not release the hold within minutes; later connection and traffic charges apply. Delete does not promise a refund. On NotSettled inspect inventory and billing before another mutation.",
-	"globalloadbalancer delete-load-balancer": "Requires --yes. Deletion is not a refund promise; later connection and traffic charges may apply. On NotSettled inspect inventory and billing before another mutation.",
+	"globalloadbalancer delete-load-balancer": "Requires --yes. `Deleted` is true only when the detail read returns 404 with the exact `global_load_balancer_not_found` error body; a detail that still returns the load balancer keeps waiting, and any other reply ends as NotSettled. Deletion is not a refund promise; later connection and traffic charges may apply. On NotSettled inspect inventory and billing before another mutation.",
 	"globalloadbalancer get-load-balancer":    globalLoadBalancerShapeUnverifiedNote,
 	"globalloadbalancer list-pools":           globalLoadBalancerShapeUnverifiedNote,
 	"globalloadbalancer list-listeners":       globalLoadBalancerShapeUnverifiedNote,

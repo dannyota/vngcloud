@@ -4,15 +4,17 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"danny.vn/vngcloud"
+	"danny.vn/vngcloud/internal/core"
 )
 
 func TestDeleteVolumeGuardInUseStatus(t *testing.T) {
-	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := newDecisionVolumeTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			t.Fatal("no write expected")
 		}
@@ -26,7 +28,7 @@ func TestDeleteVolumeGuardInUseStatus(t *testing.T) {
 }
 
 func TestDeleteVolumeGuardListsServer(t *testing.T) {
-	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := newDecisionVolumeTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			t.Fatal("no write expected")
 		}
@@ -40,7 +42,7 @@ func TestDeleteVolumeGuardListsServer(t *testing.T) {
 }
 
 func TestDeleteVolumeGuardServerIDList(t *testing.T) {
-	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := newDecisionVolumeTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			t.Fatal("no write expected")
 		}
@@ -55,7 +57,7 @@ func TestDeleteVolumeGuardServerIDList(t *testing.T) {
 
 func TestDeleteVolumeSendsDeleteWhenClear(t *testing.T) {
 	var deleteCalled atomic.Bool
-	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := newDecisionVolumeTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodDelete:
 			deleteCalled.Store(true)
@@ -74,7 +76,7 @@ func TestDeleteVolumeSendsDeleteWhenClear(t *testing.T) {
 }
 
 func TestDeleteVolumeRequiredInput(t *testing.T) {
-	c := newTestClient(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	c := newDecisionVolumeTestClient(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Fatal("no request expected")
 	}))
 	if _, err := c.DeleteVolume(context.Background(), &DeleteVolumeInput{}); !errors.Is(err, vngcloud.ErrInvalidInput) {
@@ -83,7 +85,7 @@ func TestDeleteVolumeRequiredInput(t *testing.T) {
 }
 
 func TestDeleteVolumePathIDRejection(t *testing.T) {
-	c := newTestClient(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	c := newDecisionVolumeTestClient(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Fatal("no request expected")
 	}))
 	for _, bad := range []string{"..", ".", "/", "?"} {
@@ -96,7 +98,7 @@ func TestDeleteVolumePathIDRejection(t *testing.T) {
 func TestDeleteVolumeStatuses(t *testing.T) {
 	for _, status := range []int{400, 404, 409, 500, 502, 503} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
-			c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			c := newDecisionVolumeTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.Method {
 				case http.MethodGet:
 					_, _ = w.Write([]byte(`{"data":{"uuid":"volume-1","status":"AVAILABLE","serverId":"","serverIdList":[]}}`))
@@ -116,7 +118,7 @@ func TestDeleteVolumeStatuses(t *testing.T) {
 
 func TestDeleteVolumeWaitSettlesTo404(t *testing.T) {
 	getCalls := 0
-	c := withInstantSleep(newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := withInstantSleep(newDecisionVolumeTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodDelete:
 			w.WriteHeader(http.StatusAccepted)
@@ -127,7 +129,7 @@ func TestDeleteVolumeWaitSettlesTo404(t *testing.T) {
 				return
 			}
 			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(`{"message":"not found"}`))
+			_, _ = w.Write([]byte(`{"message":"` + strings.Repeat("x", 45) + ` volume-1 not found"}`))
 		}
 	})))
 
@@ -138,7 +140,7 @@ func TestDeleteVolumeWaitSettlesTo404(t *testing.T) {
 
 func TestDeleteVolumeWaitSettlesOnDeletedStatus(t *testing.T) {
 	getCalls := 0
-	c := withInstantSleep(newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := withInstantSleep(newDecisionVolumeTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodDelete:
 			w.WriteHeader(http.StatusAccepted)
@@ -158,7 +160,7 @@ func TestDeleteVolumeWaitSettlesOnDeletedStatus(t *testing.T) {
 }
 
 func TestDeleteVolumeWaitFailsOnError(t *testing.T) {
-	c := withInstantSleep(newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := withInstantSleep(newDecisionVolumeTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodDelete:
 			w.WriteHeader(http.StatusAccepted)
@@ -175,7 +177,7 @@ func TestDeleteVolumeWaitFailsOnError(t *testing.T) {
 
 func TestDeleteVolumeWaitBoundReached(t *testing.T) {
 	reads := 0
-	c := withInstantSleep(newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := withInstantSleep(newDecisionVolumeTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodDelete:
 			w.WriteHeader(http.StatusAccepted)
@@ -197,7 +199,7 @@ func TestDeleteVolumeWaitBoundReached(t *testing.T) {
 
 func TestDeleteVolumeNoWaitSkipsWait(t *testing.T) {
 	getCalls := 0
-	c := withInstantSleep(newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := withInstantSleep(newDecisionVolumeTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodDelete:
 			w.WriteHeader(http.StatusAccepted)
@@ -218,7 +220,7 @@ func TestDeleteVolumeNoWaitSkipsWait(t *testing.T) {
 // TestWaitVolumeDeletedPollParameters checks the literal interval and bound
 // waitVolumeDeleted passes to poll.
 func TestWaitVolumeDeletedPollParameters(t *testing.T) {
-	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := newDecisionVolumeTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"data":{"uuid":"volume-1","status":"DELETING"}}`))
 	}))
 	var sleeps []time.Duration
@@ -230,7 +232,10 @@ func TestWaitVolumeDeletedPollParameters(t *testing.T) {
 		return ctx.Err()
 	}
 
-	if err := c.waitVolumeDeleted(context.Background(), "op", "volume-1"); !errors.Is(err, ErrNotSettled) {
+	_, err := core.Scoped(context.Background(), "op", core.WriteScope, func(ctx context.Context) (*struct{}, error) {
+		return &struct{}{}, c.waitVolumeDeleted(ctx, "op", "project-1", "volume-1", nil)
+	})
+	if !errors.Is(err, ErrNotSettled) {
 		t.Fatalf("err = %v, want ErrNotSettled", err)
 	}
 	if len(sleeps) != 150 {

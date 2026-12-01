@@ -41,7 +41,7 @@ vngcloud vks create-cluster --name <name> --version <version> --vpc-id <vpc-id> 
 
 Kind: Write, destructive.
 
-Deletes the cluster named by exact ID, public or private. A 404 after a successful preflight read confirms deletion. Deletion does not promise a refund.
+Deletes the cluster named by exact ID, public or private. The preflight, the delete and the confirmation use one credential; a missing cluster is NotFound only for an empty 404 with no content type. Only an empty 404 with no content type, under that credential, confirms deletion; any other 404, or a credential change, is NotSettled and `Deleted` stays false. Deletion does not promise a refund.
 
 | Flag | Type | Required |
 |-|-|-|

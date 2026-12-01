@@ -386,7 +386,7 @@ func TestLoadBalancerDeleteListenerWithYesSendsDelete(t *testing.T) {
 			}
 		},
 	})
-	root, _, stderr := newSvcRoot(t, fixture)
+	root, stderr := newDecisionSvcRoot(t, fixture)
 	root.SetArgs([]string{
 		"--region", "hcm-3", "--project-id", "proj-1", "loadbalancer", "delete-listener",
 		"--load-balancer-id", "lb-1", "--listener-id", "listener-1", "--yes", "--no-wait",

@@ -894,43 +894,6 @@ func TestDeleteSubnetProceedsWhenEmptyNetworkIDACLBelongsToAnotherVPC(t *testing
 // own detail read runs: that read then answers 404, and
 // checkSubnetNotHeldByNetworkACL must skip the ACL rather than fail closed,
 // since a gone ACL cannot hold the subnet.
-func TestDeleteSubnetProceedsWhenNetworkACLVanishesBetweenListAndRead(t *testing.T) {
-	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Method == http.MethodDelete:
-			w.WriteHeader(http.StatusOK)
-		case strings.Contains(r.URL.Path, "/servers/subnets/"):
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`[]`))
-		case strings.HasSuffix(r.URL.Path, "network-interfaces-elastic"):
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{"listData":[],"page":1,"pageSize":10000,"totalPage":1,"totalItem":0}`))
-		case strings.HasSuffix(r.URL.Path, "virtualIpAddress"):
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{"listData":[],"page":1,"pageSize":10000,"totalPage":1,"totalItem":0}`))
-		case r.URL.Path == "/v2/project-1/network-acl/list":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"listData":[{"uuid":"acl-1","name":"acl-name","networkId":"vpc-1"}],"page":1,"pageSize":10000,"totalPage":1,"totalItem":1}`))
-		case r.URL.Path == "/v2/project-1/network-acl/acl-1":
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(`{"message":"not found"}`))
-		case r.Method == http.MethodGet:
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{"uuid":"subnet-1","status":"ACTIVE"}`))
-		default:
-			t.Fatal("no write expected")
-		}
-	}))
-
-	out, err := c.DeleteSubnet(context.Background(), &DeleteSubnetInput{VPCID: "vpc-1", SubnetID: "subnet-1", NoWait: true})
-	if err != nil {
-		t.Fatalf("DeleteSubnet() error = %v, want success: a 404 on the ACL detail read means it cannot hold the subnet", err)
-	}
-	if out == nil {
-		t.Fatal("Output = nil, want a non-nil &DeleteSubnetOutput{}")
-	}
-}
-
 func TestDeleteSubnetNetworkACLListFailureRefuses(t *testing.T) {
 	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {

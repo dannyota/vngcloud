@@ -158,6 +158,8 @@ func TestDeleteSendsOnce(t *testing.T) {
 			writeJSON(w, 200, `{"data":[{"success":true},{"success":false}]}`)
 		}, 200, false},
 		{"not json", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, `<html>`) }, 0, true},
+		{"unrecognized shape", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, `{"result":"ok","data":{"x":1}}`) }, 0, true},
+		{"unproven 404", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 404, `{"message":"gone"}`) }, 0, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -216,6 +218,11 @@ func TestDeleteWaits(t *testing.T) {
 				t.Fatal("followed the redirect")
 			}
 		}},
+		{name: "deleted status", detail: []string{active, detailBody("DELETED", nil)}, deleted: true},
+		{name: "lookalike 404", detail: []string{active, "404-lookalike"}, check: unprovenDelete404},
+		{name: "plain text 404", detail: []string{active, "404-text"}, check: unprovenDelete404},
+		{name: "reflected 404", detail: []string{active, "404-reflected"}, check: unprovenDelete404},
+		{name: "oversized 404", detail: []string{active, "404-oversized"}, check: unprovenDelete404},
 		{name: "unknown state", detail: []string{active, detailBody("WEIRD", nil)}},
 		{name: "other id", detail: []string{active, detailBody("DELETING", map[string]any{"id": "db-2"})}},
 		{name: "read error", detail: []string{active, active, "not json"}},
@@ -252,10 +259,16 @@ func TestDeleteWaits(t *testing.T) {
 	}
 }
 
+func unprovenDelete404(t *testing.T, h *harness) {
+	t.Helper()
+	if h.count("GET", pathDetail) != 2 || len(h.clock.sleeps) != 0 {
+		t.Fatalf("reads=%d sleeps=%d", h.count("GET", pathDetail), len(h.clock.sleeps))
+	}
+}
+
 func TestDeleteAcceptsAnyBodyAndConfirmsByRead(t *testing.T) {
 	cases := map[string]func(http.ResponseWriter, *http.Request){
-		"empty object":       func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, `{}`) },
-		"unrecognized shape": func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, `{"result":"ok","data":{"x":1}}`) },
+		"empty object": func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, `{}`) },
 		"other row": func(w http.ResponseWriter, _ *http.Request) {
 			writeJSON(w, 200, `{"code":200,"data":[{"databaseInstances":"db-2","success":true}]}`)
 		},

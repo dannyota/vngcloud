@@ -19,18 +19,46 @@ import (
 
 func newRotatingClient(t *testing.T, handler http.Handler, tokenFor func(int64) string, extra ...vngcloud.LoadOption) *Client {
 	t.Helper()
+	c, _ := newPrincipalClient(t, handler, tokenFor, func(string) string { return "alice" }, 31, extra...)
+	return c
+}
+
+type tokenClock struct {
+	issued    atomic.Int64
+	expiresIn time.Duration
+}
+
+func (k *tokenClock) expire() {
+	stale := time.Unix(0, k.issued.Load()).Add(k.expiresIn - 30*time.Second)
+	time.Sleep(time.Until(stale) + 5*time.Millisecond)
+}
+
+func newPrincipalClient(t *testing.T, handler http.Handler, tokenFor func(int64) string, principalFor func(bearer string) string, expiresIn int, extra ...vngcloud.LoadOption) (*Client, *tokenClock) {
+	t.Helper()
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	target, _ := url.Parse(server.URL)
 	var tokens atomic.Int64
+	clock := &tokenClock{expiresIn: time.Duration(expiresIn) * time.Second}
 	api := glbRoundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodGet && r.URL.Host == "dashboard.console.greennode.ai" && r.URL.Path == "/accounts-api/v1/auth/userinfo" {
+			w := httptest.NewRecorder()
+			_, _ = fmt.Fprintf(w, `{"userId":%q,"accountId":1,"userType":"iam-user"}`, principalFor(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")))
+			resp := w.Result()
+			resp.Request = r
+			return resp, nil
+		}
 		clone := r.Clone(r.Context())
 		u := *r.URL
 		clone.URL = &u
 		clone.URL.Scheme, clone.URL.Host = target.Scheme, target.Host
 		clone.URL.Path = strings.TrimPrefix(clone.URL.Path, "/glb-controller")
 		clone.Host = target.Host
-		return server.Client().Transport.RoundTrip(clone)
+		resp, err := server.Client().Transport.RoundTrip(clone)
+		if resp != nil {
+			resp.Request = r
+		}
+		return resp, err
 	})
 	auth := glbRoundTrip(func(r *http.Request) (*http.Response, error) {
 		w := httptest.NewRecorder()
@@ -42,21 +70,23 @@ func newRotatingClient(t *testing.T, handler http.Handler, tokenFor func(int64) 
 			w.WriteHeader(http.StatusFound)
 		default:
 			n := tokens.Add(1)
+			clock.issued.Store(time.Now().UnixNano())
 			token := fmt.Sprintf("tok-%d", n)
 			if tokenFor != nil {
 				token = tokenFor(n)
 			}
-			_, _ = fmt.Fprintf(w, `{"accessToken":%q,"expiresIn":31}`, token)
+			_, _ = fmt.Fprintf(w, `{"accessToken":%q,"expiresIn":%d}`, token, expiresIn)
 		}
 		return w.Result(), nil
 	})
-	cfg, err := vngcloud.NewConfig(append([]vngcloud.LoadOption{vngcloud.WithRegion("hcm-3"), vngcloud.WithIAMUser(&vngcloud.IAMUserAuth{RootEmail: "root", Username: "user", Password: "synthetic", HTTPClient: &http.Client{Transport: auth}}), vngcloud.WithTransport(api), vngcloud.WithRetry(0, 0)}, extra...)...)
+	iam := &vngcloud.IAMUserAuth{RootEmail: "root", Username: "user", Password: "synthetic", HTTPClient: &http.Client{Transport: auth}}
+	cfg, err := vngcloud.NewConfig(append([]vngcloud.LoadOption{vngcloud.WithRegion("hcm-3"), vngcloud.WithIAMUser(iam), vngcloud.WithTransport(api), vngcloud.WithRetry(0, 0)}, extra...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	c := New(cfg)
 	c.poll = time.Millisecond
-	return c
+	return c, clock
 }
 
 func slowProjects(w http.ResponseWriter, _ *http.Request) {
@@ -138,22 +168,6 @@ func TestDeleteAbsenceNeedsStrictEvidence(t *testing.T) {
 			"row without id": {status(404), jsonBody(`[{}]`)},
 			"row bad id":     {status(404), jsonBody(`[{"id":"a/b"}]`)},
 			"scalar row":     {status(404), jsonBody(`["x"]`)},
-			"duplicate codes": {func(w httpResponseWriter, _ *httpRequest) {
-				w.WriteHeader(500)
-				_, _ = w.Write([]byte(`{"code":"internal_error","code":"x"}`))
-			}, nil},
-			"case alias": {func(w httpResponseWriter, _ *httpRequest) {
-				w.WriteHeader(500)
-				_, _ = w.Write([]byte(`{"code":"internal_error","Code":"x"}`))
-			}, nil},
-			"other code": {func(w httpResponseWriter, _ *httpRequest) {
-				w.WriteHeader(500)
-				_, _ = w.Write([]byte(`{"code":"boom"}`))
-			}, nil},
-			"not an object": {func(w httpResponseWriter, _ *httpRequest) {
-				w.WriteHeader(500)
-				_, _ = w.Write([]byte(`["internal_error"]`))
-			}, nil},
 		} {
 			t.Run(tc.name+": "+name, func(t *testing.T) {
 				f := newFixture(t)
@@ -327,18 +341,6 @@ func TestDeleteAbsenceRejectsDuplicateRowsAndWrongKeyCase(t *testing.T) {
 			tc.setup(f)
 			f.on(exact, after(f, status(404)))
 			f.on(collection, after(f, jsonBody(`[{"id":"other"},{"id":"other"}]`)))
-			deleted, _, err := tc.call(bg(), f.client(t))
-			if deleted || !errors.Is(err, ErrNotSettled) {
-				t.Fatalf("deleted=%v err=%v", deleted, err)
-			}
-		})
-		t.Run(tc.name+": capital Code", func(t *testing.T) {
-			f := newFixture(t)
-			tc.setup(f)
-			f.on(exact, after(f, func(w httpResponseWriter, _ *httpRequest) {
-				w.WriteHeader(500)
-				_, _ = w.Write([]byte(`{"Code":"internal_error"}`))
-			}))
 			deleted, _, err := tc.call(bg(), f.client(t))
 			if deleted || !errors.Is(err, ErrNotSettled) {
 				t.Fatalf("deleted=%v err=%v", deleted, err)

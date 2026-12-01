@@ -30,7 +30,7 @@ func TestDeleteVolumeRejectsUnknownOrSubstitutedState(t *testing.T) {
 	} {
 		t.Run(body, func(t *testing.T) {
 			var deletes atomic.Int32
-			c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			c := newDecisionVolumeTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodDelete {
 					deletes.Add(1)
 					w.WriteHeader(202)
@@ -48,7 +48,7 @@ func TestDeleteVolumeRejectsUnknownOrSubstitutedState(t *testing.T) {
 
 func TestDeleteVolumeAllowsNullServerNameList(t *testing.T) {
 	var deletes atomic.Int32
-	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := newDecisionVolumeTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodDelete {
 			deletes.Add(1)
 			w.WriteHeader(http.StatusAccepted)
@@ -64,7 +64,7 @@ func TestDeleteVolumeAllowsNullServerNameList(t *testing.T) {
 
 func TestVolumeReadPathValidationBeforeRequests(t *testing.T) {
 	var requests atomic.Int32
-	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { requests.Add(1); w.WriteHeader(404) }))
+	c := newDecisionVolumeTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { requests.Add(1); w.WriteHeader(404) }))
 	for _, id := range []string{"..", ".", "a/b", "a?b", "a%b"} {
 		if _, err := c.GetUnderlyingVolume(context.Background(), &GetUnderlyingVolumeInput{VolumeID: id}); !errors.Is(err, vngcloud.ErrInvalidInput) {
 			t.Errorf("mapping %q: %v", id, err)

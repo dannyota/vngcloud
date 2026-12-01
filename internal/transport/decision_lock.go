@@ -199,7 +199,7 @@ func checkTargetLock(ctx context.Context, request *DecisionRequest, credential s
 		}
 		frozen = wait
 	}
-	if request.Route != frozen.Route || request.Method != frozen.Method || request.URL != frozen.URL || !reflect.DeepEqual(request.Target, frozen.Target) || !reflect.DeepEqual(request.Selectors, frozen.Selectors) || !reflect.DeepEqual(request.SourceSlots, frozen.SourceSlots) || !reflect.DeepEqual(request.Sources, frozen.Sources) || request.AbsenceRule != frozen.AbsenceRule {
+	if request.Route != frozen.Route || request.Method != frozen.Method || request.URL != frozen.URL || !reflect.DeepEqual(request.Target, frozen.Target) || !reflect.DeepEqual(request.Selectors, frozen.Selectors) || !reflect.DeepEqual(request.SourceSlots, frozen.SourceSlots) || !reflect.DeepEqual(request.Sources, frozen.Sources) || request.AbsenceRule != frozen.AbsenceRule || request.RefusalRule != frozen.RefusalRule {
 		return errDecisionLock
 	}
 	return nil

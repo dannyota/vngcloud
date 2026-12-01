@@ -295,7 +295,7 @@ func (c *Client) syntheticMutationReconciler(in syntheticMutationInput, t synthe
 		if q.ID != t.quota.ID || q.PackageID != t.quota.PackageID || q.Status != QuotaStatusActive || !q.EndTime.After(t.quota.EndTime) {
 			return quotaAttemptResolution{}, nil
 		}
-		detail, err := c.readSyntheticDetail(ctx, in.op, q, credentials)
+		detail, err := c.readSyntheticDetail(ctx, in.op, q, credentials, false)
 		if err != nil {
 			return quotaAttemptResolution{}, err
 		}

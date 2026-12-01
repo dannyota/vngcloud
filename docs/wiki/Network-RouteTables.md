@@ -66,7 +66,10 @@ table with no subnet relying on it, including one with no subnets in its
 VPC, deletes normally: the server clears `VPC.RouteTableID` back to `""`.
 Deleting a VPC deletes its route tables too. `DELETE` is asynchronous,
 confirmed live at 202 then a 404 about 5 seconds later; without `NoWait`,
-`DeleteRouteTable` waits for that 404.
+`DeleteRouteTable` waits for that 404, and only a proven one settles it: the
+vServer reply `{"message": string}` that repeats the table ID. Any other
+404, a redirect, or a project or credential change after the first read, stops the wait with
+`network.ErrNotSettled`.
 
 The API replaces a route table's whole route list on every write, so
 `AddRoute` and `RemoveRoute` are read-merge writes: each reads the table's

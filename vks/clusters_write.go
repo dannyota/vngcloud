@@ -335,28 +335,37 @@ func (c *Client) DeleteCluster(ctx context.Context, in *DeleteClusterInput) (set
 	if err := checkClusterID(op, "ClusterID", in.ClusterID); err != nil {
 		return nil, err
 	}
-	if _, err := c.clusterRead(ctx, in.ClusterID); err != nil {
-		return nil, err
-	}
-	out := &DeleteClusterOutput{}
-	_, err := c.c.DoJSONStatus(ctx, transport.Request{Operation: op, Method: http.MethodDelete, URL: c.clusterURL(in.ClusterID, nil), OK: []int{200, 202}, Once: true, NoRedirect: true, Sensitive: true, AllowEmptyBody: true, WithholdMessage: "VKS response withheld"}, nil)
-	if err != nil {
-		return out, unsettled(safeError(op, err))
-	}
-	if in.NoWait {
-		return out, nil
-	}
-	err = c.waitCluster(ctx, func(wait context.Context) (bool, error) {
-		_, readErr := c.clusterRead(wait, in.ClusterID)
-		if errors.Is(readErr, core.ErrNotFound) {
-			return true, nil
+	return core.Scoped(ctx, op, core.WriteScope, func(ctx context.Context) (*DeleteClusterOutput, error) {
+		preflight, err := c.clusterDecisionRead(ctx, op, in.ClusterID, nil)
+		if err != nil {
+			return nil, err
 		}
-		return false, readErr
+		lock, err := c.bindClusterDelete(ctx, op, in.ClusterID, preflight)
+		if err != nil {
+			return nil, err
+		}
+		out := &DeleteClusterOutput{}
+		if notSent, err := c.clusterDecisionDelete(ctx, op, in.ClusterID, lock); err != nil {
+			if notSent {
+				return nil, decisionError(op, err)
+			}
+			return out, unsettled(decisionError(op, err))
+		}
+		if in.NoWait {
+			return out, nil
+		}
+		err = c.waitCluster(ctx, func(wait context.Context) (bool, error) {
+			_, readErr := c.clusterDecisionRead(wait, op, in.ClusterID, lock)
+			if errors.Is(readErr, core.ErrNotFound) {
+				return true, nil
+			}
+			return false, readErr
+		})
+		if err == nil {
+			out.Deleted = true
+		}
+		return out, err
 	})
-	if err == nil {
-		out.Deleted = true
-	}
-	return out, err
 }
 
 func settlementContext(op string, err error) error {

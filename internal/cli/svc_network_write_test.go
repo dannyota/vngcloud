@@ -1001,7 +1001,7 @@ func TestNetworkDeleteRouteTableWithYesSendsGetVPCSubnetsDeleteThenConfirms(t *t
 				}
 				confirmed = true
 				w.WriteHeader(http.StatusNotFound)
-				_, _ = w.Write([]byte(`{"message":"not found"}`))
+				_, _ = w.Write([]byte(networkAbsenceJSON("rt-1")))
 			case http.MethodDelete:
 				deleted = true
 				w.WriteHeader(http.StatusAccepted)
@@ -1012,7 +1012,7 @@ func TestNetworkDeleteRouteTableWithYesSendsGetVPCSubnetsDeleteThenConfirms(t *t
 		"/v2/proj-1/networks/vpc-1":         jsonHandler(http.StatusOK, `{"id":"vpc-1","routeTableId":"rt-main"}`),
 		"/v2/proj-1/networks/vpc-1/subnets": jsonHandler(http.StatusOK, `[]`),
 	})
-	root, _, stderr := newSvcRoot(t, fixture)
+	root, stderr := networkDecisionRoot(t, fixture)
 	root.SetArgs([]string{
 		"--region", "hcm-3", "--project-id", "proj-1", "--yes",
 		"network", "delete-route-table", "--route-table-id", "rt-1",
@@ -1040,7 +1040,7 @@ func TestNetworkDeleteRouteTableNamedBySubnetExitsResourceInUseWithNoDelete(t *t
 		"/v2/proj-1/networks/vpc-1":         jsonHandler(http.StatusOK, `{"id":"vpc-1","routeTableId":"rt-1"}`),
 		"/v2/proj-1/networks/vpc-1/subnets": jsonHandler(http.StatusOK, `[{"uuid":"sub-1","routeTableUuid":"rt-2"}]`),
 	})
-	root, _, stderr := newSvcRoot(t, fixture)
+	root, stderr := networkDecisionRoot(t, fixture)
 	root.SetArgs([]string{
 		"--region", "hcm-3", "--project-id", "proj-1", "--yes",
 		"network", "delete-route-table", "--route-table-id", "rt-2",
@@ -1070,7 +1070,7 @@ func TestNetworkDeleteRouteTableMainTableWithDependentSubnetExitsDefaultResource
 		"/v2/proj-1/networks/vpc-1":         jsonHandler(http.StatusOK, `{"id":"vpc-1","routeTableId":"rt-1"}`),
 		"/v2/proj-1/networks/vpc-1/subnets": jsonHandler(http.StatusOK, `[{"uuid":"sub-1","routeTableUuid":""}]`),
 	})
-	root, _, stderr := newSvcRoot(t, fixture)
+	root, stderr := networkDecisionRoot(t, fixture)
 	root.SetArgs([]string{
 		"--region", "hcm-3", "--project-id", "proj-1", "--yes",
 		"network", "delete-route-table", "--route-table-id", "rt-1",

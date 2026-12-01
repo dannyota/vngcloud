@@ -4,16 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"slices"
 
 	"danny.vn/vngcloud/internal/core"
+	"danny.vn/vngcloud/internal/transport"
 )
 
 type deletePlan struct {
 	r         *run
-	url       string
+	target    deleteTarget
 	id        string
+	preflight transport.DecisionEvidence
 	exact     func(context.Context) (id, status string, err error)
 	listed    func(context.Context) (bool, error)
 	survivors func(context.Context) error
@@ -21,9 +22,14 @@ type deletePlan struct {
 }
 
 func (p deletePlan) execute(ctx context.Context) error {
-	if err := p.r.send(ctx, http.MethodDelete, p.url, nil, nil); err != nil {
-		return err
+	lock, notSent, err := p.r.c.guardedDelete(ctx, p.r.op, p.target, p.preflight)
+	if err != nil {
+		if definitiveWriteError(err, notSent) {
+			return deleteFailure(p.r.op, err)
+		}
+		return notSettled("request unconfirmed")
 	}
+	p.r.lock = lock
 	wait, cancel := context.WithTimeout(ctx, deleteWait)
 	defer cancel()
 	for {
@@ -32,14 +38,13 @@ func (p deletePlan) execute(ctx context.Context) error {
 			return notSettled("delete confirmation interrupted")
 		}
 		id, status, exactErr := p.exact(wait)
-		consistent := core.IsNotFound(exactErr) || (exactErr != nil && p.r.internalError)
 		switch {
+		case exactErr != nil && !noInformation(exactErr):
+			return notSettled("delete confirmation interrupted")
 		case exactErr == nil && id != p.id:
 			return notSettled("delete detail ID mismatch")
 		case exactErr == nil && !deleteInProgress(status):
 			return notSettled("delete status unrecognized")
-		case exactErr != nil && !consistent:
-			return notSettled("delete confirmation interrupted")
 		case !present && exactErr != nil:
 			if p.survivors(wait) != nil {
 				return notSettled("delete absence could not be proven")
@@ -62,6 +67,7 @@ func (c *Client) deletePrelude(ctx context.Context, r *run, glb string, ids map[
 	if err := c.childProvenance(); err != nil {
 		return "", err
 	}
+	r.decisions = true
 	parent, err := r.parent(ctx, glb)
 	if err != nil {
 		return "", err
@@ -155,9 +161,13 @@ func (c *Client) delListener(ctx context.Context, r *run, in *DeleteListenerInpu
 		return nil, refuse("the member group is not the expected private group in the configured region")
 	}
 	out := &DeleteListenerOutput{LoadBalancerID: in.LoadBalancerID, ListenerID: in.ListenerID}
-	plan := deletePlan{r: r, url: c.glbChildURL(in.LoadBalancerID, "global-listeners", in.ListenerID), id: in.ListenerID,
+	preflight, ok := r.receipt(core.DecisionGLBListenerGet, in.ListenerID)
+	if !ok {
+		return nil, r.invalidResponse()
+	}
+	plan := deletePlan{r: r, target: deleteTarget{route: core.DecisionGLBListenerDelete, parents: []string{in.LoadBalancerID}, resource: in.ListenerID, url: c.glbChildURL(in.LoadBalancerID, "global-listeners", in.ListenerID)}, preflight: preflight, id: in.ListenerID,
 		exact: func(ctx context.Context) (string, string, error) {
-			got, err := r.listener(ctx, in.LoadBalancerID, in.ListenerID)
+			got, err := r.reportListener(ctx, in.LoadBalancerID, in.ListenerID)
 			return got.ID, got.Status, err
 		},
 		listed: func(ctx context.Context) (bool, error) {
@@ -230,9 +240,13 @@ func (c *Client) delPool(ctx context.Context, r *run, in *DeletePoolInput) (*Del
 		return nil, refuse("the backend row is not settled; wait for a health status")
 	}
 	out := &DeletePoolOutput{LoadBalancerID: in.LoadBalancerID, PoolID: in.PoolID}
-	plan := deletePlan{r: r, url: c.glbChildURL(in.LoadBalancerID, "global-pools", in.PoolID), id: in.PoolID,
+	preflight, ok := r.receipt(core.DecisionGLBPoolGet, in.PoolID)
+	if !ok {
+		return nil, r.invalidResponse()
+	}
+	plan := deletePlan{r: r, target: deleteTarget{route: core.DecisionGLBPoolDelete, parents: []string{in.LoadBalancerID}, resource: in.PoolID, url: c.glbChildURL(in.LoadBalancerID, "global-pools", in.PoolID)}, preflight: preflight, id: in.PoolID,
 		exact: func(ctx context.Context) (string, string, error) {
-			got, err := r.pool(ctx, in.LoadBalancerID, in.PoolID)
+			got, err := r.reportPool(ctx, in.LoadBalancerID, in.PoolID)
 			return got.ID, got.Status, err
 		},
 		listed: func(ctx context.Context) (bool, error) {
@@ -244,7 +258,7 @@ func (c *Client) delPool(ctx context.Context, r *run, in *DeletePoolInput) (*Del
 				return err
 			}
 			rest, err := r.groups(ctx, in.LoadBalancerID, in.PoolID)
-			if err != nil && !core.IsNotFound(err) && !r.internalError {
+			if err != nil {
 				return err
 			}
 			if slices.ContainsFunc(rest, func(x wireGroup) bool { return x.ID == groupID }) {

@@ -380,22 +380,6 @@ func classify(err error) errorEnvelope {
 	if errors.Is(err, containerregistry.ErrUserNotFound) {
 		return errorEnvelope{Code: "UserNotFound", Message: err.Error()}
 	}
-	// network.ErrSystemGroup, network.ErrSecurityGroupInUse, and
-	// network.ErrInUse join this same early group for the same reason
-	// monitor.ErrOTPRejected's comment above gives: ErrSecurityGroupInUse and
-	// ErrInUse can each wrap an inner *core.APIError (see
-	// wrapSecurityGroupInUse in network/security_groups_write.go and
-	// wrapVPCContainsSubnet in network/vpcs_write.go), and this check must win
-	// over the generic *APIError branch below rather than let errors.As find
-	// that inner error first and report its own status-derived code instead.
-	// compute.ErrServerGroupInUse joins it for the same reason:
-	// wrapServerGroupInUse (compute/server_groups_write.go) can wrap the
-	// server's own refusal the same way. loadbalancer.ErrCertificateInUse and
-	// loadbalancer.ErrInUse join it too: wrapCertificateDeleteErr
-	// (loadbalancer/certificates_write.go) and wrapPoolInUse
-	// (loadbalancer/pools_write.go) can each wrap the server's own refusal of
-	// a delete the same way, on top of the plain sentinel DeleteCertificate's
-	// and DeletePool's own pre-delete reads already return.
 	if errors.Is(err, network.ErrSystemGroup) {
 		return errorEnvelope{Code: "SystemSecurityGroup", Message: err.Error()}
 	}

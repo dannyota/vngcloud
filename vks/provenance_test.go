@@ -5,31 +5,16 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"strings"
 	"testing"
 	"time"
 
 	"danny.vn/vngcloud"
+	"danny.vn/vngcloud/internal/testutil"
 )
 
 func writeTestClient(t *testing.T, handler http.HandlerFunc, opts ...vngcloud.LoadOption) *Client {
 	t.Helper()
-	server := httptest.NewServer(handler)
-	t.Cleanup(server.Close)
-	target, err := url.Parse(server.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	api := roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		clone := r.Clone(r.Context())
-		u := *r.URL
-		clone.URL = &u
-		clone.URL.Scheme, clone.URL.Host = target.Scheme, target.Host
-		clone.URL.Path = strings.TrimPrefix(clone.URL.Path, "/vks-api")
-		clone.Host = target.Host
-		return server.Client().Transport.RoundTrip(clone)
-	})
+	api := testutil.DecisionHTTPClient(t, "project-1", http.StripPrefix("/vks-api", handler)).Transport
 	auth := roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		w := httptest.NewRecorder()
 		switch {

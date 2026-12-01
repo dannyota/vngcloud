@@ -6,12 +6,12 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
 	"time"
 
 	"danny.vn/vngcloud"
+	"danny.vn/vngcloud/internal/testutil"
 )
 
 type glbRoundTrip func(*http.Request) (*http.Response, error)
@@ -25,22 +25,13 @@ func newWriteTestClient(t *testing.T, handler http.Handler) *Client {
 
 func newWriteTestClientOpts(t *testing.T, handler http.Handler, extra ...vngcloud.LoadOption) *Client {
 	t.Helper()
-	server := httptest.NewServer(handler)
-	t.Cleanup(server.Close)
-	target, err := url.Parse(server.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	apiTransport := glbRoundTrip(func(r *http.Request) (*http.Response, error) {
+	apiTransport := testutil.DecisionHTTPClient(t, fxProject, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		clone := r.Clone(r.Context())
 		u := *r.URL
+		u.Path = strings.TrimPrefix(u.Path, "/glb-controller")
 		clone.URL = &u
-		clone.URL.Scheme = target.Scheme
-		clone.URL.Host = target.Host
-		clone.URL.Path = strings.TrimPrefix(clone.URL.Path, "/glb-controller")
-		clone.Host = target.Host
-		return server.Client().Transport.RoundTrip(clone)
-	})
+		handler.ServeHTTP(w, clone)
+	})).Transport
 	authTransport := glbRoundTrip(func(r *http.Request) (*http.Response, error) {
 		w := httptest.NewRecorder()
 		switch {
@@ -219,19 +210,60 @@ func TestCreateRejectsDuplicateDetailID(t *testing.T) {
 	}
 }
 
-func TestDeletePreflightNotFound(t *testing.T) {
-	calls := 0
-	c := newWriteTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
-		if r.Method != http.MethodGet {
-			t.Errorf("unexpected %s", r.Method)
-		}
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	_, err := c.DeleteLoadBalancer(context.Background(), &DeleteLoadBalancerInput{LoadBalancerID: "glb-1"})
-	var api *vngcloud.APIError
-	if !errors.As(err, &api) || api.StatusCode != 404 || calls != 1 {
-		t.Fatalf("err=%v calls=%d", err, calls)
+func TestDeletePreflightAbsence(t *testing.T) {
+	for name, tc := range map[string]struct {
+		reply    func(http.ResponseWriter)
+		notFound bool
+	}{
+		"proven":   {glbAbsent, true},
+		"unproven": {func(w http.ResponseWriter) { w.WriteHeader(http.StatusNotFound) }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			calls := 0
+			c := newWriteTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				if r.Method != http.MethodGet {
+					t.Errorf("unexpected %s", r.Method)
+				}
+				tc.reply(w)
+			}))
+			_, err := c.DeleteLoadBalancer(context.Background(), &DeleteLoadBalancerInput{LoadBalancerID: "glb-1"})
+			var api *vngcloud.APIError
+			if !errors.As(err, &api) || errors.Is(err, vngcloud.ErrNotFound) != tc.notFound || (!tc.notFound && api.Code != "InvalidResponse") || calls != 1 {
+				t.Fatalf("err=%v calls=%d", err, calls)
+			}
+		})
+	}
+}
+
+func glbAbsent(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusNotFound)
+	_, _ = w.Write([]byte(`{"code":"global_load_balancer_not_found","error":"global load balancer not found"}`))
+}
+
+func TestDeleteWaitAcceptsJSONContentTypeParameters(t *testing.T) {
+	for _, contentType := range []string{"application/json; charset=utf-8", "Application/JSON"} {
+		t.Run(contentType, func(t *testing.T) {
+			deletes := 0
+			c := newWriteTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodDelete:
+					deletes++
+					w.WriteHeader(202)
+				case deletes == 0:
+					_, _ = w.Write([]byte(`{"id":"glb-1","type":"Layer 4","status":"ACTIVE"}`))
+				default:
+					w.Header().Set("Content-Type", contentType)
+					w.WriteHeader(404)
+					_, _ = w.Write([]byte(`{"code":"global_load_balancer_not_found","error":"x"}`))
+				}
+			}))
+			out, err := c.DeleteLoadBalancer(context.Background(), &DeleteLoadBalancerInput{LoadBalancerID: "glb-1"})
+			if err != nil || out == nil || !out.Deleted {
+				t.Fatalf("out=%+v err=%v", out, err)
+			}
+		})
 	}
 }
 
@@ -250,7 +282,7 @@ func TestDeleteWaitsForAbsence(t *testing.T) {
 					}
 					w.WriteHeader(status)
 				case 3:
-					w.WriteHeader(404)
+					glbAbsent(w)
 				default:
 					t.Error("unexpected request")
 				}
@@ -355,7 +387,7 @@ func TestDeleteWaitRejectsWrongID(t *testing.T) {
 		case 3:
 			_, _ = w.Write([]byte(`{"id":"wrong"}`))
 		default:
-			w.WriteHeader(404)
+			glbAbsent(w)
 		}
 	}))
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
@@ -375,5 +407,137 @@ func TestCreateMissingIDNotSettled(t *testing.T) {
 	_, err := c.CreateLoadBalancer(context.Background(), &CreateLoadBalancerInput{Name: "demo", PackageID: "pkg-1"})
 	if !errors.Is(err, ErrNotSettled) || requests != 1 {
 		t.Fatalf("err=%v requests=%d", err, requests)
+	}
+}
+
+func TestDeleteWaitAbsenceMustBeProven(t *testing.T) {
+	for name, reply := range map[string]func(http.ResponseWriter){
+		"empty body": func(w http.ResponseWriter) { w.WriteHeader(404) },
+		"no content type": func(w http.ResponseWriter) {
+			w.Header()["Content-Type"] = nil
+			w.WriteHeader(404)
+			_, _ = w.Write([]byte(`{"code":"global_load_balancer_not_found","error":"x"}`))
+		},
+		"jsonx content type": func(w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "application/jsonx")
+			w.WriteHeader(404)
+			_, _ = w.Write([]byte(`{"code":"global_load_balancer_not_found","error":"x"}`))
+		},
+		"text content type": func(w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "text/plain")
+			w.WriteHeader(404)
+			_, _ = w.Write([]byte(`{"code":"global_load_balancer_not_found","error":"x"}`))
+		},
+		"other code": func(w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(404)
+			_, _ = w.Write([]byte(`{"code":"not_found","error":"x"}`))
+		},
+		"extra field": func(w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(404)
+			_, _ = w.Write([]byte(`{"code":"global_load_balancer_not_found","error":"x","extra":1}`))
+		},
+		"missing error": func(w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(404)
+			_, _ = w.Write([]byte(`{"code":"global_load_balancer_not_found"}`))
+		},
+		"error not a string": func(w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(404)
+			_, _ = w.Write([]byte(`{"code":"global_load_balancer_not_found","error":1}`))
+		},
+		"duplicate code": func(w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(404)
+			_, _ = w.Write([]byte(`{"code":"global_load_balancer_not_found","code":"x","error":"x"}`))
+		},
+		"capital key": func(w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(404)
+			_, _ = w.Write([]byte(`{"Code":"global_load_balancer_not_found","error":"x"}`))
+		},
+		"reflects the credential": func(w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(404)
+			_, _ = w.Write([]byte(`{"code":"global_load_balancer_not_found","error":"synthetic"}`))
+		},
+		"over the cap": func(w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(404)
+			_, _ = w.Write([]byte(`{"code":"global_load_balancer_not_found","error":"` + strings.Repeat("x", 5000) + `"}`))
+		},
+		"listener style 500": func(w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(500)
+			_, _ = w.Write([]byte(`{"code":"global_load_balancer_not_found","error":"x"}`))
+		},
+		"redirect": func(w http.ResponseWriter) {
+			w.Header().Set("Location", "/moved")
+			w.WriteHeader(302)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			calls, deletes, moved := 0, 0, 0
+			c := newWriteTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				switch {
+				case r.URL.Path == "/moved":
+					moved++
+				case r.Method == http.MethodDelete:
+					deletes++
+					w.WriteHeader(202)
+				case deletes == 0:
+					_, _ = w.Write([]byte(`{"id":"glb-1","type":"Layer 4","status":"ACTIVE"}`))
+				default:
+					reply(w)
+				}
+			}))
+			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			defer cancel()
+			out, err := c.DeleteLoadBalancer(ctx, &DeleteLoadBalancerInput{LoadBalancerID: "glb-1"})
+			if !errors.Is(err, ErrNotSettled) || out == nil || out.Deleted || out.LoadBalancerID != "glb-1" || deletes != 1 || moved != 0 {
+				t.Fatalf("out=%+v err=%v deletes=%d moved=%d", out, err, deletes, moved)
+			}
+		})
+	}
+}
+
+func TestDeleteWaitDoesNotSettleWhileDetailPersists(t *testing.T) {
+	reads := 0
+	c := newWriteTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodDelete:
+			w.WriteHeader(202)
+		case reads == 0:
+			reads++
+			_, _ = w.Write([]byte(`{"id":"glb-1","type":"Layer 4","status":"ACTIVE"}`))
+		default:
+			reads++
+			_, _ = w.Write([]byte(`{"id":"glb-1","status":"DELETING"}`))
+		}
+	}))
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	out, err := c.DeleteLoadBalancer(ctx, &DeleteLoadBalancerInput{LoadBalancerID: "glb-1"})
+	if !errors.Is(err, ErrNotSettled) || out == nil || out.Deleted || reads != 2 {
+		t.Fatalf("out=%+v err=%v reads=%d", out, err, reads)
+	}
+}
+
+func TestDeleteUnauthorizedDeleteIsADefiniteRefusal(t *testing.T) {
+	deletes := 0
+	c := newWriteTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			deletes++
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":"glb-1","type":"Layer 4","status":"ACTIVE"}`))
+	}))
+	out, err := c.DeleteLoadBalancer(context.Background(), &DeleteLoadBalancerInput{LoadBalancerID: "glb-1"})
+	if out != nil || deletes != 1 || errors.Is(err, ErrNotSettled) || !errors.Is(err, vngcloud.ErrAuth) {
+		t.Fatalf("out=%+v err=%v deletes=%d", out, err, deletes)
 	}
 }

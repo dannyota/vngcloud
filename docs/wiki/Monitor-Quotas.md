@@ -310,6 +310,17 @@ auto-renew and POC off; disable auto-renew first. Purge remains unavailable.
 
 The active SMS quota was removed outright, with a subsequent NotFound read
 and no trash entry. Email delete follows the same supported behavior.
+The preflight reads and the delete run under one verified principal. A
+quota read that answers 404 with exactly `{"message":"Not found <kind> quota"}`
+(`email` or `sms`) proves the quota is absent and exits NotFound (4) without
+sending. Any other 404, a redirect, or a reply that echoes a credential exits
+InvalidResponse (1) without sending. The single DELETE refuses redirects and is
+sent only if the credential still belongs to the preflight principal. After the
+send, only that exact 404, read under the same principal, confirms deletion.
+Any other 404, a redirect, a still-present quota, or a changed principal or
+credential leaves the result `NotSettled` (exit 1); an unproven 404 never
+reports NotFound there.
+
 Deleting either notification quota is expected to stop alerts that draw on
 it; alert delivery after deletion was not verified. Metric packages may
 still grant a free allowance. Read `freeEmailQuota` and `freeSmsQuota` in

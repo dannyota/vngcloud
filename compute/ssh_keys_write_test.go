@@ -446,3 +446,29 @@ func TestComputeGetSSHKeyEmptyReturnsNotFound(t *testing.T) {
 		t.Fatalf("GetSSHKey() out = %+v, want nil", out)
 	}
 }
+
+func TestComputeDeleteSSHKeyRefusesRedirect(t *testing.T) {
+	for _, status := range []int{http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			var other atomic.Int32
+			c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v2/project-1/sshKeys/key-1":
+					w.Header().Set("Location", "/v2/project-1/sshKeys/key-2")
+					w.WriteHeader(status)
+				case "/v2/project-1/sshKeys/key-2":
+					other.Add(1)
+					w.WriteHeader(http.StatusNoContent)
+				default:
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+				}
+			}))
+			if _, err := c.DeleteSSHKey(context.Background(), &DeleteSSHKeyInput{SSHKeyID: "key-1"}); err == nil {
+				t.Fatal("a redirected delete was accepted")
+			}
+			if other.Load() != 0 {
+				t.Fatalf("redirect target requested %d times, want 0", other.Load())
+			}
+		})
+	}
+}

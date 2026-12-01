@@ -6,7 +6,7 @@ import (
 )
 
 func preflightReceipt(s *decisionEvidenceState, write DecisionRoute) bool {
-	if s.lock != nil || s.probe != nil {
+	if s.lock != nil || s.probe != nil || s.empty {
 		return false
 	}
 	if row, ok := s.routes[s.route]; ok && row.NeedsGuard {

@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,6 +29,7 @@ import (
 	"danny.vn/vngcloud/dns"
 	"danny.vn/vngcloud/internal/core"
 	"danny.vn/vngcloud/internal/routes"
+	"danny.vn/vngcloud/internal/testutil"
 	"danny.vn/vngcloud/monitor"
 )
 
@@ -944,9 +947,7 @@ func TestSyntheticCreateDeleteCLITransport(t *testing.T) {
 						w.WriteHeader(400)
 					}
 				})
-				server := httptest.NewServer(handler)
-				t.Cleanup(server.Close)
-				withTestOptions(t, vngcloud.WithEndpointOverrides(vngcloud.EndpointOverrides{Monitor: server.URL + "/"}), vngcloud.WithHTTPClient(syntheticCLITestHTTPClient(server.Client())), vngcloud.WithStaticToken("synthetic-bearer-canary"), vngcloud.WithRetry(3, time.Millisecond))
+				withTestOptions(t, vngcloud.WithHTTPClient(testutil.DecisionHTTPClient(t, "project-1", handler)), vngcloud.WithStaticToken("synthetic-bearer-canary"), vngcloud.WithRetry(3, time.Millisecond))
 				args := []string{"monitor", command, "--region", "hcm-3", "--output", "json"}
 				if command == "delete-synthetic-quota" {
 					args = append(args, "--yes", "--expected-quota-id", "quota-syn-2")
@@ -981,7 +982,7 @@ func TestSyntheticCreateDeleteCLITransport(t *testing.T) {
 					wantExit = 0
 				case status == 401:
 					wantExit = 3
-				case status == 404:
+				case status == 404 && command != "delete-synthetic-quota":
 					wantExit = 4
 				}
 				if exit != wantExit {
@@ -991,7 +992,7 @@ func TestSyntheticCreateDeleteCLITransport(t *testing.T) {
 					stage := "sent"
 					if success {
 						stage = "settled"
-					} else if status >= 400 && status < 500 {
+					} else if status >= 400 && status < 500 && status != 404 {
 						stage = "prepared"
 					}
 					if len(value) != 4 || value["Effect"] != syntheticDeleteEffect || value["Stage"] != stage || value["Purged"] != false {
@@ -1115,7 +1116,7 @@ func TestSyntheticLifecycleCLISendFailures(t *testing.T) {
 				var sends, dials, finalReads atomic.Int32
 				lastDial := int32(14)
 				if command == "delete-synthetic-quota" {
-					lastDial = 5
+					lastDial = 7
 				}
 				handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					switch {
@@ -1126,6 +1127,7 @@ func TestSyntheticLifecycleCLISendFailures(t *testing.T) {
 							cancel()
 						}
 						<-r.Context().Done()
+						panic(http.ErrAbortHandler)
 					case r.URL.Path == "/billing-api/v1/synthetic/quota":
 						if command == "create-synthetic-quota" {
 							w.WriteHeader(404)
@@ -1159,20 +1161,19 @@ func TestSyntheticLifecycleCLISendFailures(t *testing.T) {
 						w.WriteHeader(400)
 					}
 				})
-				server := httptest.NewServer(handler)
-				t.Cleanup(server.Close)
-				dialer := new(net.Dialer)
-				rt := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-					if n := dials.Add(1); mode == "dial" && n == lastDial {
-						return nil, &net.OpError{Op: "dial", Net: network, Err: syscall.ECONNREFUSED}
+				dialHook := func(network string) error {
+					n := dials.Add(1)
+					if mode == "dial" && n == lastDial {
+						return &net.OpError{Op: "dial", Net: network, Err: syscall.ECONNREFUSED}
 					}
-					return dialer.DialContext(ctx, network, address)
-				}}
+					return nil
+				}
+				rt := syntheticDecisionTransport(t, handler, dialHook)
 				if mode == "timeout" {
 					rt.ResponseHeaderTimeout = time.Second
 				}
 				t.Cleanup(rt.CloseIdleConnections)
-				withTestOptions(t, vngcloud.WithEndpointOverrides(vngcloud.EndpointOverrides{Monitor: server.URL + "/"}), vngcloud.WithHTTPClient(syntheticCLITestHTTPClient(&http.Client{Transport: rt})), vngcloud.WithStaticToken("synthetic-token"), vngcloud.WithRetry(3, time.Millisecond))
+				withTestOptions(t, vngcloud.WithHTTPClient(&http.Client{Transport: rt}), vngcloud.WithStaticToken("synthetic-token"), vngcloud.WithRetry(3, time.Millisecond))
 				var out, stderr bytes.Buffer
 				exit := Main(ctx, syntheticLifecycleCLIArgs(command), strings.NewReader(""), &out, &stderr)
 				var v map[string]any
@@ -1404,9 +1405,7 @@ func TestSyntheticLifecycleCLIRetainedAttempts(t *testing.T) {
 							w.WriteHeader(400)
 						}
 					})
-					server := httptest.NewServer(handler)
-					t.Cleanup(server.Close)
-					withTestOptions(t, vngcloud.WithEndpointOverrides(vngcloud.EndpointOverrides{Monitor: server.URL + "/"}), vngcloud.WithHTTPClient(syntheticCLITestHTTPClient(server.Client())), vngcloud.WithStaticToken("synthetic-token"), vngcloud.WithRetry(3, time.Millisecond))
+					withTestOptions(t, vngcloud.WithHTTPClient(testutil.DecisionHTTPClient(t, "project-1", handler)), vngcloud.WithStaticToken("synthetic-token"), vngcloud.WithRetry(3, time.Millisecond))
 					cfg, err := loadConfig(context.Background(), &env{flags: &globalFlags{region: "hcm-3"}}, nil)
 					if err != nil {
 						t.Fatal(err)
@@ -1873,5 +1872,30 @@ func TestSyntheticCreateDeleteOutputAttemptTracking(t *testing.T) {
 				t.Fatal("second stdout write after failed write")
 			}
 		}
+	}
+}
+
+func syntheticDecisionTransport(t *testing.T, handler http.Handler, dialHook func(network string) error) *http.Transport {
+	t.Helper()
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/accounts-api/v1/auth/userinfo" {
+			_, _ = io.WriteString(w, `{"userId":"alice","accountId":1,"userType":"iam-user"}`)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	pool := x509.NewCertPool()
+	pool.AddCert(server.Certificate())
+	target := server.Listener.Addr().String()
+	return &http.Transport{
+		DisableKeepAlives: true,
+		TLSClientConfig:   &tls.Config{RootCAs: pool, ServerName: "example.com", MinVersion: tls.VersionTLS12},
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			if err := dialHook(network); err != nil {
+				return nil, err
+			}
+			return (&net.Dialer{}).DialContext(ctx, network, target)
+		},
 	}
 }

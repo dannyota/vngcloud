@@ -256,7 +256,7 @@ about one. At the key limit the server answers HTTP 200 with envelope code
 `114` and the message `Key number is reached to maximum value 10`.
 
 `DeleteS3Key` ends the key at once and cannot be undone, and it works on an
-attached key. It keeps the transport's retries. The server answers success for
+attached key. It keeps the transport's retries and refuses a redirect, never requesting its target. The server answers success for
 a `UserKeyID` it does not know, and a repeat delete of a deleted key as
 envelope code `114` (`Could not delete s3 keys. InvalidAccessKeyId`), not
 `ErrNotFound`.

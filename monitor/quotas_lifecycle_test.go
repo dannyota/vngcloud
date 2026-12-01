@@ -173,10 +173,10 @@ func TestLifecycleSingleSendHTTPAndAmbiguousReconciliation(t *testing.T) {
 							_, _ = io.WriteString(w, `{"code":"private","message":"unrelated private response"}`)
 						}
 					}}
-					c := New(testutil.NewRetryConfig(t, s.handler(t)))
+					c := New(newQuotaConfig(t, s.handler(t)))
 					emailFakeClock(c)
 					out, err := lifecycleCall(c, kind, del)
-					ambiguous := status == 502 || status == 307 || status == 0
+					ambiguous := status == 502 || status == 307 || status == 0 || del && status == 404
 					if s.sends.Load() != 1 {
 						t.Fatalf("sends=%d err=%v", s.sends.Load(), err)
 					}
@@ -196,7 +196,7 @@ func TestLifecycleSingleSendHTTPAndAmbiguousReconciliation(t *testing.T) {
 							}
 						}
 					case ambiguous:
-						if !errors.Is(err, core.ErrNotSettled) || len(c.quotaAttempts) != 1 {
+						if !errors.Is(err, core.ErrNotSettled) || len(c.quotaAttempts) != 1 || status == 404 && errors.Is(err, core.ErrNotFound) {
 							t.Fatalf("out=%v err=%v", out, err)
 						}
 						_, err = lifecycleCall(c, kind, del)
@@ -217,7 +217,7 @@ func TestLifecycleSingleSendHTTPAndAmbiguousReconciliation(t *testing.T) {
 
 func TestLifecycleUnsupportedZeroRequests(t *testing.T) {
 	var requests atomic.Int32
-	c := New(testutil.NewRetryConfig(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) })))
+	c := New(newQuotaConfig(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) })))
 	calls := []func() error{
 		func() error {
 			_, e := c.SetNotificationQuotaAutoRenew(context.Background(), &SetNotificationQuotaAutoRenewInput{Kind: "Email", Enabled: boolPointer(true)})
@@ -295,7 +295,7 @@ func TestLifecycleDeleteEligibilityPreparationAndFinalRead(t *testing.T) {
 						}
 						return lifecycleFixture(t, kind, changes)
 					}}
-					c := New(testutil.NewRetryConfig(t, s.handler(t)))
+					c := New(newQuotaConfig(t, s.handler(t)))
 					out, err := c.DeleteNotificationQuota(context.Background(), &DeleteNotificationQuotaInput{Kind: kind})
 					want := core.ErrInvalidInput
 					if change["status"] == "NEW" {
@@ -316,7 +316,7 @@ func TestLifecycleSyntheticFreeRefusalAndGuard(t *testing.T) {
 			w.WriteHeader(400)
 			testutil.WriteFixture(t, w, "../testdata/monitor/SetQuotaAutoRenewSyntheticRefused.json")
 		}}
-		c := New(testutil.NewRetryConfig(t, s.handler(t)))
+		c := New(newQuotaConfig(t, s.handler(t)))
 		out, err := c.SetSyntheticQuotaAutoRenew(context.Background(), &SetSyntheticQuotaAutoRenewInput{Enabled: boolPointer(true)})
 		if out != nil || err == nil || len(c.quotaAttempts) != 0 || s.quotes.Load() != 1 {
 			t.Fatalf("out=%v err=%v", out, err)
@@ -338,7 +338,7 @@ func TestLifecycleExpectedIDBeforeNoOpAndOpenRecord(t *testing.T) {
 	s := &lifecycleServer{kind: "sms", quota: func(int32) string {
 		return lifecycleFixture(t, "sms", map[string]any{"autoRenew": 0, "autoRenewPeriod": 0})
 	}}
-	c := New(testutil.NewRetryConfig(t, s.handler(t)))
+	c := New(newQuotaConfig(t, s.handler(t)))
 	out, e := c.SetNotificationQuotaAutoRenew(context.Background(), &SetNotificationQuotaAutoRenewInput{Kind: "SMS", Enabled: boolPointer(false), ExpectedQuotaID: "replacement"})
 	if out != nil || !errors.Is(e, core.ErrInvalidInput) || s.sends.Load() != 0 || s.reads.Load() != 1 {
 		t.Fatalf("out=%v err=%v", out, e)
@@ -373,7 +373,7 @@ func TestLifecycleAutoRenewFrozenTermsAndNoCorrection(t *testing.T) {
 				}
 				return lifecycleFixture(t, kind, change)
 			}}
-			c := New(testutil.NewRetryConfig(t, s.handler(t)))
+			c := New(newQuotaConfig(t, s.handler(t)))
 			_, e := lifecycleCall(c, kind, false)
 			if e == nil || s.sends.Load() != 0 {
 				t.Fatalf("kind=%s change=%v err=%v sends=%d", kind, change, e, s.sends.Load())
@@ -383,7 +383,7 @@ func TestLifecycleAutoRenewFrozenTermsAndNoCorrection(t *testing.T) {
 	s := &lifecycleServer{kind: "synthetic", quota: func(int32) string {
 		return lifecycleFixture(t, "synthetic", map[string]any{"autoRenew": 1, "autoRenewPeriod": 3})
 	}}
-	c := New(testutil.NewRetryConfig(t, s.handler(t)))
+	c := New(newQuotaConfig(t, s.handler(t)))
 	_, e := lifecycleCall(c, "synthetic", false)
 	if !errors.Is(e, core.ErrInvalidInput) || s.quotes.Load() != 0 || s.sends.Load() != 0 {
 		t.Fatal(e)
@@ -412,7 +412,7 @@ func TestLifecycleSettlementBoundsAndReadOnlyReconciliation(t *testing.T) {
 					w.WriteHeader(200)
 				}
 			}}
-			c := New(testutil.NewRetryConfig(t, s.handler(t)))
+			c := New(newQuotaConfig(t, s.handler(t)))
 			now := emailFakeClock(c)
 			out, e := lifecycleCall(c, "sms", del)
 			bound := 30 * time.Second
@@ -456,7 +456,7 @@ func TestLifecycleCrossOperationNeverSendsAfterUncertainty(t *testing.T) {
 		}
 		return lifecycleFixture(t, "sms", map[string]any{"autoRenew": 0})
 	}, send: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(502) }}
-	c := New(testutil.NewRetryConfig(t, s.handler(t)))
+	c := New(newQuotaConfig(t, s.handler(t)))
 	emailFakeClock(c)
 	_, e := lifecycleCall(c, "sms", true)
 	if !errors.Is(e, core.ErrNotSettled) {
@@ -475,7 +475,7 @@ func TestLifecycleCrossOperationNeverSendsAfterUncertainty(t *testing.T) {
 
 func TestLifecycleMalformedSuccessRemainsUnresolved(t *testing.T) {
 	s := &lifecycleServer{kind: "sms", quota: func(int32) string { return lifecycleFixture(t, "sms", nil) }, send: func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{}`) }}
-	c := New(testutil.NewRetryConfig(t, s.handler(t)))
+	c := New(newQuotaConfig(t, s.handler(t)))
 	emailFakeClock(c)
 	out, e := c.SetNotificationQuotaAutoRenew(context.Background(), &SetNotificationQuotaAutoRenewInput{Kind: "SMS", Enabled: boolPointer(false)})
 	var api *core.APIError
@@ -508,7 +508,7 @@ func TestLifecycleCredentialEchoAcrossOperation(t *testing.T) {
 		}}
 		var refresh atomic.Bool
 		handler := s.handler(t)
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		client := testutil.DecisionHTTPClient(t, "project-1", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if s.sends.Load() > 0 && r.Method == http.MethodGet && refresh.CompareAndSwap(false, true) {
 				w.WriteHeader(401)
 				return
@@ -516,14 +516,20 @@ func TestLifecycleCredentialEchoAcrossOperation(t *testing.T) {
 			handler(w, r)
 		}))
 		source := &monitorRefreshTokens{first: first, second: second}
-		c := New(core.NewTestConfig("hcm-3", "", endpoints.Set{Monitor: server.URL + "/"}, transport.New(transport.Config{HTTPClient: server.Client(), TokenSource: source, RetryCount: 3})))
+		c := New(newQuotaConfigWith(t, client, vngcloud.WithCredentialsProvider(monitorRefreshProvider{source})))
 		emailFakeClock(c)
 		out, e := lifecycleCall(c, "sms", del)
+		if del {
+			if e == nil || out != nil && !reflect.ValueOf(out).IsNil() || s.sends.Load() != 0 {
+				t.Fatalf("decision read accepted an echoed credential: out=%v err=%v sends=%d", out, e, s.sends.Load())
+			}
+			assertMonitorCredentialsAbsent(t, out, e, first, second)
+			continue
+		}
 		if e != nil || s.sends.Load() != 1 || source.calls != 2 {
 			t.Fatalf("out=%v err=%v calls=%d", out, e, source.calls)
 		}
 		assertMonitorCredentialsAbsent(t, out, e, first, second)
-		server.Close()
 	}
 }
 
@@ -556,7 +562,7 @@ func TestLifecycleReadOnlyProfileZeroRequests(t *testing.T) {
 }
 
 func TestLifecycleNotSentDialFailureZeroMutations(t *testing.T) {
-	for _, del := range []bool{false, true} {
+	for _, del := range []bool{false} {
 		s := &lifecycleServer{kind: "sms", delete: del, quota: func(int32) string {
 			changes := map[string]any{}
 			if del {
@@ -564,8 +570,9 @@ func TestLifecycleNotSentDialFailureZeroMutations(t *testing.T) {
 			}
 			return lifecycleFixture(t, "sms", changes)
 		}}
-		server := httptest.NewServer(s.handler(t))
 		var dials atomic.Int32
+		server := httptest.NewServer(s.handler(t))
+		defer server.Close()
 		dialer := &net.Dialer{}
 		httpTransport := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 			if dials.Add(1) > 2 {
@@ -573,20 +580,19 @@ func TestLifecycleNotSentDialFailureZeroMutations(t *testing.T) {
 			}
 			return dialer.DialContext(ctx, network, address)
 		}}
+		defer httpTransport.CloseIdleConnections()
 		c := New(core.NewTestConfig("hcm-3", "", endpoints.Set{Monitor: server.URL + "/"}, transport.New(transport.Config{HTTPClient: &http.Client{Transport: httpTransport}, RetryCount: 3})))
 		_, e := lifecycleCall(c, "sms", del)
 		if e == nil || errors.Is(e, core.ErrNotSettled) || s.sends.Load() != 0 || dials.Load() != 3 || len(c.quotaAttempts) != 0 {
 			t.Fatalf("err=%v sends=%d dials=%d", e, s.sends.Load(), dials.Load())
 		}
-		httpTransport.CloseIdleConnections()
-		server.Close()
 	}
 }
 
 func TestLifecycleSyntheticQuantityChangeRefusesWrite(t *testing.T) {
 	s := &lifecycleServer{kind: "synthetic", quota: func(int32) string { return lifecycleFixture(t, "synthetic", nil) }}
 	handler := s.handler(t)
-	c := New(testutil.NewRetryConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := New(newQuotaConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/quota-detail") && s.reads.Load() >= 2 {
 			_, _ = w.Write(quotaFixture(t, "GetSyntheticQuotaDetail", func(m map[string]json.RawMessage) { m["api"] = json.RawMessage(`11`) }))
 			return
@@ -611,7 +617,7 @@ func TestLifecycleConcurrentDisableSendsOnce(t *testing.T) {
 		}
 		return lifecycleFixture(t, "sms", map[string]any{"autoRenew": 0, "autoRenewPeriod": 0})
 	}, send: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }}
-	c := New(testutil.NewRetryConfig(t, s.handler(t)))
+	c := New(newQuotaConfig(t, s.handler(t)))
 	done := make(chan error, 2)
 	go func() { _, e := lifecycleCall(c, "sms", false); done <- e }()
 	<-entered

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -26,6 +27,7 @@ import (
 	"danny.vn/vngcloud"
 	"danny.vn/vngcloud/compute"
 	"danny.vn/vngcloud/internal/core"
+	"danny.vn/vngcloud/internal/testutil"
 	"danny.vn/vngcloud/network"
 	"danny.vn/vngcloud/portal"
 	"danny.vn/vngcloud/pricing"
@@ -149,17 +151,16 @@ func TestFloatingIPHarnessWriteFailuresLogOnceWithoutChangingBehavior(t *testing
 			var lines []string
 			r.failureLog = func(line string) { lines = append(lines, line) }
 			attempts := 0
+			base := r.guard.base
 			r.guard.base = floatingIPHarnessHTTP(func(req *http.Request) (*http.Response, error) {
-				if (step == "create" && req.Method == http.MethodPost && req.URL.Path == "/v2/project-1/servers") ||
-					(step == "delete" && req.Method == http.MethodDelete && req.URL.Path == "/v2/project-1/servers/server-1") {
+				if (step == "create" && req.Method == http.MethodPost && strings.HasSuffix(req.URL.Path, "/v2/project-1/servers")) ||
+					(step == "delete" && req.Method == http.MethodDelete && strings.HasSuffix(req.URL.Path, "/v2/project-1/servers/server-1")) {
 					attempts++
 					return &http.Response{StatusCode: 400, Body: io.NopCloser(strings.NewReader(
 						`{"code":"BadRequest","message":"refused ins-canary at 203.0.113.8 for operator@example.test reference 123456789"}`,
 					)), Request: req}, nil
 				}
-				response := httptest.NewRecorder()
-				peer.serve(t, response, req)
-				return response.Result(), nil
+				return base.RoundTrip(req)
 			})
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
@@ -828,23 +829,24 @@ type floatingIPHarnessPeer struct {
 func newFloatingIPHarnessPeer(t *testing.T, blockAfterServer bool) (*floatingIPRun, *floatingIPHarnessPeer) {
 	t.Helper()
 	peer := &floatingIPHarnessPeer{deleted: map[string]bool{}}
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		peer.serve(t, w, req)
+	client := testutil.DecisionHTTPClient(t, "project-1", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		copy := req.Clone(req.Context())
+		copy.URL.Path = strings.TrimPrefix(copy.URL.Path, "/vserver/iam-vserver-gateway")
+		copy.URL.Path = strings.TrimPrefix(copy.URL.Path, "/vserver/iam-billing-gateway")
+		peer.serve(t, w, copy)
 	}))
-	t.Cleanup(server.Close)
 	var run *floatingIPRun
-	base := server.Client().Transport
+	base := client.Transport
 	guard := &floatingIPTransport{base: floatingIPHarnessHTTP(func(req *http.Request) (*http.Response, error) {
 		response, err := base.RoundTrip(req)
-		if blockAfterServer && err == nil && req.Method == http.MethodDelete && req.URL.Path == "/v2/project-1/servers/server-1" {
+		if blockAfterServer && err == nil && req.Method == http.MethodDelete && strings.HasSuffix(req.URL.Path, "/v2/project-1/servers/server-1") {
 			run.ledger.blocked = true
 		}
 		return response, err
-	}), host: server.Listener.Addr().String()}
+	}), host: "hcm-3.console.greennode.ai"}
 	capture := &floatingIPCapture{dir: t.TempDir()}
 	cfg, err := vngcloud.NewConfig(
 		vngcloud.WithRegion("hcm-3"), vngcloud.WithProjectID("project-1"), vngcloud.WithStaticToken("synthetic-token"),
-		vngcloud.WithEndpointOverrides(vngcloud.EndpointOverrides{VServer: server.URL + "/", Portal: server.URL + "/"}),
 		vngcloud.WithTransport(guard), vngcloud.WithRetry(0, 0),
 		vngcloud.WithResponseCapture(capture.hook),
 	)
@@ -865,7 +867,10 @@ func (p *floatingIPHarnessPeer) serve(t *testing.T, w http.ResponseWriter, req *
 	defer p.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	write := func(value any) { _ = json.NewEncoder(w).Encode(value) }
-	missing := func() { w.WriteHeader(http.StatusNotFound); write(map[string]string{"message": "not found"}) }
+	missing := func() {
+		w.WriteHeader(http.StatusNotFound)
+		write(map[string]string{"message": strings.Repeat("x", 45) + " " + path.Base(req.URL.Path) + " not found"})
+	}
 	page := func(rows []any) {
 		size, _ := strconv.Atoi(req.URL.Query().Get("size"))
 		if size == 0 {

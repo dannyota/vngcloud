@@ -262,7 +262,7 @@ type DeleteSSHKeyOutput struct{}
 // DeleteSSHKey recognizes that specific message and returns the SDK's
 // ordinary not-found sentinel for it, the same one core.ErrNotFound wraps
 // everywhere else, so a caller checks vngcloud.IsNotFound(err) rather than
-// matching the message itself.
+// matching the message itself. A redirect is refused.
 func (c *Client) DeleteSSHKey(ctx context.Context, in *DeleteSSHKeyInput) (*DeleteSSHKeyOutput, error) {
 	const op = "compute.DeleteSSHKey"
 	if err := core.CheckRequired(op, in); err != nil {
@@ -278,10 +278,11 @@ func (c *Client) DeleteSSHKey(ctx context.Context, in *DeleteSSHKeyInput) (*Dele
 	}
 
 	req := transport.Request{
-		Operation: op,
-		Method:    http.MethodDelete,
-		URL:       c.computeURL("v2", []string{projectID, "sshKeys", in.SSHKeyID}, nil),
-		OK:        []int{204},
+		Operation:  op,
+		Method:     http.MethodDelete,
+		URL:        c.computeURL("v2", []string{projectID, "sshKeys", in.SSHKeyID}, nil),
+		OK:         []int{204},
+		NoRedirect: true,
 	}
 	if err := c.c.DoJSON(ctx, req, nil); err != nil {
 		return nil, mapSSHKeyDeleteNotFound(op, in.SSHKeyID, err)

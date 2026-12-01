@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"errors"
 	"net/http"
 )
 
@@ -29,6 +30,7 @@ func (c *Client) doAuthenticated(ctx context.Context, req Request, client *http.
 	var decisionRecovered bool
 	if req.Decision != nil {
 		req.decisionRecovery = &decisionRecovered
+		req.mutationUndo = &mutationUndo{}
 		if err := c.prepareDecisionDispatch(ctx, &req); err != nil {
 			return 0, "", nil, err
 		}
@@ -60,7 +62,7 @@ func (c *Client) doAuthenticated(ctx context.Context, req Request, client *http.
 		}
 		decisionRecovered = true
 		if err := c.prepareDecisionDispatch(ctx, &req); err != nil {
-			return 0, "", nil, err
+			return 0, "", nil, c.refusedAfterUnauthorized(ctx, req, err)
 		}
 		statusCode, contentType, body, sent, err = c.send(ctx, req, client)
 		if err != nil {
@@ -77,3 +79,17 @@ func (c *Client) doAuthenticated(ctx context.Context, req Request, client *http.
 	}
 	return statusCode, contentType, body, nil
 }
+
+func (c *Client) refusedAfterUnauthorized(ctx context.Context, req Request, err error) error {
+	if !req.mutationUndo.restore(CredentialScopeOf(ctx)) || !errors.Is(err, ErrDecisionRevoked) {
+		return err
+	}
+	return &APIError{Operation: req.Operation, StatusCode: http.StatusUnauthorized, Code: "Unauthorized", Message: unauthorizedRefusalMessage, Err: ErrDecisionRevoked}
+}
+
+func unauthorizedRefusal(err error) bool {
+	var api *APIError
+	return errors.As(err, &api) && api.StatusCode == http.StatusUnauthorized && api.Message == unauthorizedRefusalMessage && errors.Is(err, ErrDecisionRevoked)
+}
+
+const unauthorizedRefusalMessage = "request refused and the credential changed; response withheld"

@@ -11,7 +11,7 @@ import (
 
 func TestDetachedVolumeSyntheticFixtureThroughSDK(t *testing.T) {
 	var deletes atomic.Int32
-	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := newDecisionVolumeTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodDelete {
 			deletes.Add(1)
 			w.WriteHeader(http.StatusAccepted)

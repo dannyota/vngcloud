@@ -251,7 +251,7 @@ func TestNetworkDeleteVPCWithYesSendsGetListDeleteAndWaits(t *testing.T) {
 					return
 				}
 				w.WriteHeader(http.StatusNotFound)
-				_, _ = w.Write([]byte(`{"message":"not found"}`))
+				_, _ = w.Write([]byte(networkAbsenceJSON("vpc-1")))
 			case http.MethodDelete:
 				deleted = true
 				w.WriteHeader(http.StatusOK)
@@ -261,7 +261,7 @@ func TestNetworkDeleteVPCWithYesSendsGetListDeleteAndWaits(t *testing.T) {
 		},
 		"/v2/proj-1/networks/vpc-1/subnets": jsonHandler(http.StatusOK, `[]`),
 	})
-	root, _, stderr := newSvcRoot(t, fixture)
+	root, stderr := networkDecisionRoot(t, fixture)
 	root.SetArgs([]string{
 		"--region", "hcm-3", "--project-id", "proj-1", "--yes",
 		"network", "delete-vpc", "--vpc-id", "vpc-1",
@@ -291,7 +291,7 @@ func TestNetworkDeleteVPCInUseWithSubnetsNoDelete(t *testing.T) {
 		},
 		"/v2/proj-1/networks/vpc-1/subnets": jsonHandler(http.StatusOK, `[{"uuid":"subnet-1","name":"web","status":"ACTIVE"}]`),
 	})
-	root, _, stderr := newSvcRoot(t, fixture)
+	root, stderr := networkDecisionRoot(t, fixture)
 	root.SetArgs([]string{
 		"--region", "hcm-3", "--project-id", "proj-1", "--yes",
 		"network", "delete-vpc", "--vpc-id", "vpc-1",

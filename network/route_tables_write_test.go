@@ -379,7 +379,7 @@ func TestCreateRouteTableNoWaitSkipsPoll(t *testing.T) {
 
 func TestDeleteRouteTableMainTableNoSubnetsDeletes(t *testing.T) {
 	var getTableCalls atomic.Int64
-	c := withInstantSleep(newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := newDecisionTestClient(t, "project-1", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v2/project-1/route-table/rt-1":
 			n := getTableCalls.Add(1)
@@ -389,7 +389,7 @@ func TestDeleteRouteTableMainTableNoSubnetsDeletes(t *testing.T) {
 				return
 			}
 			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(`{"message":"not found"}`))
+			_, _ = w.Write([]byte(absenceBody("rt-1")))
 		case r.Method == http.MethodGet && r.URL.Path == "/v2/project-1/networks/vpc-1":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"id":"vpc-1","routeTableId":"rt-1"}`))
@@ -401,7 +401,7 @@ func TestDeleteRouteTableMainTableNoSubnetsDeletes(t *testing.T) {
 		default:
 			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
 		}
-	})))
+	}))
 
 	// A main route table with no subnets in the VPC deletes normally: no
 	// subnet relies on it, so ErrDefaultResource does not apply.
@@ -411,7 +411,7 @@ func TestDeleteRouteTableMainTableNoSubnetsDeletes(t *testing.T) {
 }
 
 func TestDeleteRouteTableMainTableWithDependentSubnetRefused(t *testing.T) {
-	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := newDecisionTestClient(t, "project-1", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v2/project-1/route-table/rt-1":
 			w.Header().Set("Content-Type", "application/json")
@@ -436,7 +436,7 @@ func TestDeleteRouteTableMainTableWithDependentSubnetRefused(t *testing.T) {
 }
 
 func TestDeleteRouteTableNamedBySubnetRefused(t *testing.T) {
-	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := newDecisionTestClient(t, "project-1", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v2/project-1/route-table/rt-2":
 			w.Header().Set("Content-Type", "application/json")
@@ -460,7 +460,7 @@ func TestDeleteRouteTableNamedBySubnetRefused(t *testing.T) {
 
 func TestDeleteRouteTableSuccess(t *testing.T) {
 	var getTableCalls atomic.Int64
-	c := withInstantSleep(newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := newDecisionTestClient(t, "project-1", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v2/project-1/route-table/rt-2":
 			n := getTableCalls.Add(1)
@@ -470,7 +470,7 @@ func TestDeleteRouteTableSuccess(t *testing.T) {
 				return
 			}
 			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(`{"message":"not found"}`))
+			_, _ = w.Write([]byte(absenceBody("rt-2")))
 		case r.Method == http.MethodGet && r.URL.Path == "/v2/project-1/networks/vpc-1":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"id":"vpc-1","routeTableId":"rt-1"}`))
@@ -482,7 +482,7 @@ func TestDeleteRouteTableSuccess(t *testing.T) {
 		default:
 			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
 		}
-	})))
+	}))
 
 	if _, err := c.DeleteRouteTable(context.Background(), &DeleteRouteTableInput{RouteTableID: "rt-2"}); err != nil {
 		t.Fatalf("DeleteRouteTable() error = %v", err)
@@ -493,9 +493,9 @@ func TestDeleteRouteTableSuccess(t *testing.T) {
 }
 
 func TestDeleteRouteTableUnknownReturnsNotFound(t *testing.T) {
-	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := newDecisionTestClient(t, "project-1", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
-		_, _ = w.Write([]byte(`{"message":"not found"}`))
+		_, _ = w.Write([]byte(absenceBody("rt-x")))
 	}))
 
 	_, err := c.DeleteRouteTable(context.Background(), &DeleteRouteTableInput{RouteTableID: "rt-x"})
@@ -505,7 +505,7 @@ func TestDeleteRouteTableUnknownReturnsNotFound(t *testing.T) {
 }
 
 func TestDeleteRouteTableNoWaitSkipsPoll(t *testing.T) {
-	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := newDecisionTestClient(t, "project-1", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v2/project-1/route-table/rt-2":
 			w.Header().Set("Content-Type", "application/json")

@@ -71,14 +71,18 @@ func TestNetworkMutationsExhaustAtPreflight(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx, scope := transport.WithCredentialScope(context.Background())
 			var reads atomic.Int32
-			c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodGet {
 					t.Errorf("unexpected mutation: %s", r.Method)
 				}
 				reads.Add(1)
 				_, _ = scope.Observe(strings.Repeat("x", (1<<20)+1))
 				_, _ = w.Write([]byte(`{"data":{},"listData":[],"page":1,"pageSize":10000,"totalPage":0,"totalItem":0}`))
-			}))
+			})
+			c := newTestClient(t, handler)
+			if tt.name == "DeleteRouteTable" {
+				c = newDecisionTestClient(t, "project-1", handler)
+			}
 			cleared, err := tt.call(c, ctx)
 			var api *core.APIError
 			if reads.Load() != 1 || !cleared || !errors.Is(err, transport.ErrCredentialLimit) || errors.Is(err, core.ErrNotSettled) || !errors.As(err, &api) || api.Code != "InvalidResponse" {

@@ -122,13 +122,13 @@ balancers by `Name` and match it exactly before ordering again, rather than
 retrying blind. Without `NoWait`, it then waits for `CREATED`; see
 [Busy and waits](#busy-and-waits).
 
-`DeleteLoadBalancer` reads the load balancer first: an unknown id fails with
-`vngcloud.IsNotFound(err) == true`, sending nothing, and one already
-`DELETING` is waited on without a second `DELETE`. What the server does
-with a load balancer's listeners and pools when it is deleted is not
-decided by this SDK; the server's own behavior applies. `DELETE` is
-idempotent and keeps the transport's normal retries. Without `NoWait`, it
-then waits for a 404.
+The three deletes first read the load balancer in decision mode: only a proven
+404 is `NotFound`, any other 404 refuses, and nothing is sent. That read fixes
+the project and caller for the `DELETE` (a guarded write) and every confirmation
+read; a principal change refuses the send or, after it, is `ErrNotSettled`.
+`DeleteLoadBalancer` waits for a 404 naming the load balancer. `DeleteListener`
+and `DeletePool` wait until a complete child list (at most 1000 rows) omits the
+child, which is not ERROR, with the load balancer `CREATED`; other statuses wait.
 
 ## Resizing
 

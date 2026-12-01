@@ -23,7 +23,7 @@ type lockFlow struct {
 
 func lockFlowRoutes(create *CreateRule, once bool) map[DecisionRouteID]DecisionRoute {
 	match := func(DecisionTarget, *http.Request) bool { return true }
-	absence := &AbsenceRule{Name: "lookup", Match: func(status int, _ string, body []byte) AbsenceMatch {
+	absence := &AbsenceRule{Name: "lookup", Match: func(status int, _ string, body []byte, _ DecisionTarget) AbsenceMatch {
 		if status == http.StatusNotFound && string(body) == "missing" {
 			return Absent
 		}

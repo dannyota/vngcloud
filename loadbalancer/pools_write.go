@@ -2,10 +2,8 @@ package loadbalancer
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 
 	"danny.vn/vngcloud/internal/core"
 	"danny.vn/vngcloud/internal/transport"
@@ -610,8 +608,10 @@ type DeletePoolInput struct {
 //
 // DELETE is idempotent and keeps the transport's normal retries; a retry
 // that finds the pool already gone returns core.ErrNotFound. Without
-// NoWait, DeletePool then waits, within the child bound, for the pool to
-// 404 while the load balancer is no longer busy. If the load balancer
+// NoWait, DeletePool then waits, within the child bound, until the load
+// balancer's pool list omits the pool while the load balancer is present and
+// not busy; a 404, a redirect, an over-cap list, or a missing load balancer
+// ends the wait as ErrNotSettled. If the load balancer
 // reaches ERROR, the returned error wraps ErrFailed; if the bound runs out,
 // or a read or a sleep fails, it wraps ErrNotSettled, whose message says a
 // rerun is safe: DeletePool always reads first.
@@ -626,72 +626,41 @@ func (c *Client) DeletePool(ctx context.Context, in *DeletePoolInput) (*DeletePo
 	if err := core.CheckPathID(op, "PoolID", in.PoolID); err != nil {
 		return nil, err
 	}
+	return core.Scoped(ctx, op, core.WriteScope, func(ctx context.Context) (*DeletePoolOutput, error) {
+		return c.deletePool(ctx, op, in)
+	})
+}
 
-	listeners, err := c.ListListeners(ctx, &ListListenersInput{LoadBalancerID: in.LoadBalancerID})
-	if err != nil {
-		return nil, err
-	}
-	for _, l := range listeners.Items {
-		if l.DefaultPoolID == in.PoolID {
-			return nil, fmt.Errorf("%w: %s: pool %s is used in listener %s as its default pool", ErrInUse, op, in.PoolID, l.UUID)
-		}
-	}
-
+func (c *Client) deletePool(ctx context.Context, op string, in *DeletePoolInput) (*DeletePoolOutput, error) {
 	unlock, err := c.lockLoadBalancer(ctx, in.LoadBalancerID)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
-
-	if _, err := waitPreWriteReady(c, ctx, op, in.LoadBalancerID, "pool", in.PoolID, func(ctx context.Context) (struct{}, string, error) {
-		out, err := c.GetPool(ctx, &GetPoolInput{LoadBalancerID: in.LoadBalancerID, PoolID: in.PoolID})
+	guard := func(ctx context.Context, d *decisionTarget) ([]transport.DecisionEvidence, error) {
+		listeners, evidence, err := d.list(ctx, core.DecisionListenerList, "listeners")
 		if err != nil {
-			return struct{}{}, "", err
+			return nil, err
 		}
-		return struct{}{}, out.Pool.ProgressStatus, nil
-	}); err != nil {
-		return nil, err
+		for _, l := range listeners {
+			if l.DefaultPoolID == in.PoolID {
+				return nil, fmt.Errorf("%w: %s: pool %s is used in listener %s as its default pool", ErrInUse, op, in.PoolID, l.UUID)
+			}
+		}
+		return []transport.DecisionEvidence{evidence}, nil
 	}
-
-	projectID, err := c.c.RequireProjectID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	req := transport.Request{
-		Operation: op,
-		Method:    http.MethodDelete,
-		URL:       c.lbURL([]string{projectID, "loadBalancers", in.LoadBalancerID, "pools", in.PoolID}, nil),
-		OK:        httpStatusOKWrite,
-	}
-	if err := sendWithBusyResend(ctx, poolBusyWaiter(c, op, in.LoadBalancerID, in.PoolID), func() error {
-		return c.c.DoJSON(ctx, req, nil)
-	}); err != nil {
+	accepted, err := c.deleteChild(ctx, op, in.LoadBalancerID, "pool", in.PoolID, in.NoWait, guard)
+	if err != nil && !accepted {
 		return nil, wrapPoolInUse(op, in.PoolID, err)
 	}
-
-	if in.NoWait {
-		return &DeletePoolOutput{}, nil
-	}
-	err = c.waitChildDeleted(ctx, op, in.LoadBalancerID, "pool", in.PoolID, func(ctx context.Context) (string, bool, error) {
-		out, err := c.GetPool(ctx, &GetPoolInput{LoadBalancerID: in.LoadBalancerID, PoolID: in.PoolID})
-		if err != nil {
-			if core.IsNotFound(err) {
-				return "", true, nil
-			}
-			return "", false, err
-		}
-		return out.Pool.ProgressStatus, false, nil
-	})
 	return &DeletePoolOutput{}, err
 }
 
-// wrapPoolInUse rewraps err with ErrInUse when it is a *core.APIError whose
-// message contains "is used in listener" (case-insensitive), whatever its
-// status. Any other error passes through unchanged.
+// wrapPoolInUse rewraps err with ErrInUse when the route's refusal rule
+// classified it as InUse. Any other error passes through unchanged.
 func wrapPoolInUse(op, poolID string, err error) error {
-	var apiErr *core.APIError
-	if errors.As(err, &apiErr) && strings.Contains(strings.ToLower(apiErr.Message), "is used in listener") {
-		return fmt.Errorf("%w: %s: pool %s: %w", ErrInUse, op, poolID, apiErr)
+	if refusedAs(err, transport.InUse) {
+		return fmt.Errorf("%w: %s: pool %s: %w", ErrInUse, op, poolID, err)
 	}
 	return err
 }

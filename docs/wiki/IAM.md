@@ -313,12 +313,12 @@ client secret. A failed reset cannot be checked this way at all: there is
 no read that shows whether the secret changed, so treat the previous one as
 no longer trustworthy either way.
 
-`UpdateServiceAccount`, `DeleteServiceAccount`, and
-`ResetServiceAccountSecret` refuse to run, sending no request, when their
-target is the caller itself, holds a policy that grants an IAM write
-right, such as `CreatePolicy` or `AttachPolicyToIamUser`, found through the
-account's own action list, or when the caller itself is a service account,
-whatever the target.
+`UpdateServiceAccount`, `DeleteServiceAccount`, and `ResetServiceAccountSecret`
+refuse to run, sending no request, when their target is the caller itself,
+holds a policy that grants an IAM write right, such as `CreatePolicy` or
+`AttachPolicyToIamUser`, found through the account's own action list, or when
+the caller is a service account, whatever the target. Their guard reads and the
+`DeleteServiceAccount` DELETE refuse redirects and never request the target.
 
 A service-account caller (`user-sa` or `service-sa`) refuses every
 service-account-targeted write, not only one against its own ID: GreenNode's

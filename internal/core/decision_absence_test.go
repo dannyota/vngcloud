@@ -37,7 +37,7 @@ func TestDecisionNotFoundRequiresMatchedAbsentProof(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) }))
 	defer server.Close()
 	ctx, _ := transport.WithCredentialScope(context.Background())
-	rule := &transport.AbsenceRule{Name: "detail", Match: func(int, string, []byte) transport.AbsenceMatch { return transport.Absent }}
+	rule := &transport.AbsenceRule{Name: "detail", Match: func(int, string, []byte, transport.DecisionTarget) transport.AbsenceMatch { return transport.Absent }}
 	client := transport.New(transport.Config{DecisionRoutes: map[transport.DecisionRouteID]transport.DecisionRoute{"read": {Policy: transport.PublicDecision, Absence: rule, Match: func(transport.DecisionTarget, *http.Request) bool { return true }}}})
 	descriptor := transport.DecisionRequest{Route: "read", Method: http.MethodGet, URL: server.URL, AbsenceRule: "detail"}
 	_, err := client.DoDecisionJSON(ctx, transport.Request{URL: server.URL, SkipAuth: true, Decision: &descriptor}, &struct{}{})

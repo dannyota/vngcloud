@@ -109,7 +109,7 @@ func TestDeleteWaitClock(t *testing.T) {
 				}
 				reads++
 				if reads == tc.absentAt {
-					http.NotFound(w, r)
+					w.WriteHeader(http.StatusNotFound)
 					return
 				}
 				_, _ = fmt.Fprint(w, `{"id":"cluster-1","status":"ACTIVE"}`)

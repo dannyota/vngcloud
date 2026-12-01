@@ -204,8 +204,11 @@ Deleting this quota permanently deletes every synthetic check.
 ID. Only ACTIVE, unexpired quotas with auto-renew and POC off can be deleted.
 Purge, query, and read-only writes refuse before requests. Every return prints
 Quota, Stage, Purged false, and the fixed Effect warning, including preflight
-failures. The ID-less DELETE sends once; only the quota route's exact absence
-confirms settlement within 60 seconds. Detail 404, changed identity/status, and
-empty trash do not confirm. Channels survived the observed deletion. Recreating
+failures. The preflight reads and the ID-less DELETE run under one verified
+principal; a changed credential refuses the send. The DELETE sends once without
+redirects; only the quota route's exact absence, read under that principal,
+confirms settlement within 60 seconds. Detail 404, any other 404, a redirect,
+changed identity/status, a changed principal, and empty trash do not confirm,
+and an unproven 404 is never reported as NotFound. Channels survived the observed deletion. Recreating
 the quota restores neither checks nor check IDs. No automatic cleanup or
 recreation follows uncertainty.

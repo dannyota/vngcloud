@@ -173,7 +173,7 @@ type DeleteS3KeyOutput struct{}
 
 // DeleteS3Key deletes an S3 key, attached or not. It stops working at once
 // and cannot be restored. The server answers success for a UserKeyID it does not know,
-// and a repeat delete of a deleted key as envelope code 114.
+// and a repeat delete of a deleted key as envelope code 114. A redirect is refused.
 func (c *Client) DeleteS3Key(ctx context.Context, in *DeleteS3KeyInput) (*DeleteS3KeyOutput, error) {
 	const op = "storage.DeleteS3Key"
 	if err := core.CheckRequired(op, in); err != nil {
@@ -187,13 +187,14 @@ func (c *Client) DeleteS3Key(ctx context.Context, in *DeleteS3KeyInput) (*Delete
 		return nil, err
 	}
 	if _, err := c.exchange(ctx, call{
-		op:       op,
-		method:   http.MethodDelete,
-		url:      c.route([]string{"users", "s3_keys", in.UserKeyID}, nil),
-		regionID: id,
-		body:     s3KeyBody{ProjectID: in.ProjectID},
-		ok:       []int{http.StatusOK, http.StatusNoContent},
-		write:    true,
+		op:         op,
+		method:     http.MethodDelete,
+		url:        c.route([]string{"users", "s3_keys", in.UserKeyID}, nil),
+		regionID:   id,
+		body:       s3KeyBody{ProjectID: in.ProjectID},
+		ok:         []int{http.StatusOK, http.StatusNoContent},
+		write:      true,
+		noRedirect: true,
 	}); err != nil {
 		return nil, err
 	}

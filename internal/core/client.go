@@ -406,15 +406,17 @@ func (c *Client) DoRaw(ctx context.Context, req transport.Request) (int, string,
 	return status, contentType, body, wrapTransportErr(err)
 }
 
-// wrapTransportErr converts a *transport.APIError into the SDK's own
-// APIError, mapping its status code to the matching sentinel (ErrAuth,
-// ErrNotFound, and so on), so Authenticate and every request-making method
-// surface the same sentinel for the same status. An error that is not a
-// *transport.APIError, such as a canceled context, passes through unchanged;
-// a nil error stays nil.
 func wrapTransportErr(err error) error {
 	if err == nil {
 		return nil
+	}
+	var refusal *transport.DecisionRefusal
+	if errors.As(err, &refusal) {
+		cause := error(refusal)
+		if sentinel := mapStatusError(refusal.StatusCode); sentinel != nil {
+			cause = errors.Join(sentinel, refusal)
+		}
+		return &APIError{Operation: refusal.Operation, StatusCode: refusal.StatusCode, Code: ResolvedCode(refusal.StatusCode, ""), Message: "decision request refused", Retryable: refusal.StatusCode == http.StatusTooManyRequests, Err: cause}
 	}
 	var terr *transport.APIError
 	if !errors.As(err, &terr) {
@@ -427,6 +429,9 @@ func wrapTransportErr(err error) error {
 		Message:    terr.Message,
 		Retryable:  terr.Retryable,
 		Err:        mapStatusError(terr.StatusCode),
+	}
+	if errors.Is(terr.Err, transport.ErrDecisionRevoked) {
+		apiErr.Err = terr.Err
 	}
 	if apiErr.Err == nil {
 		apiErr.Err = terr.Err

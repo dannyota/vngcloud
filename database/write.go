@@ -214,11 +214,20 @@ func (c *Client) CreateDatabaseInstance(ctx context.Context, in *CreateDatabaseI
 	if err := c.writeProvenance(); err != nil {
 		return nil, err
 	}
+	return core.Scoped(ctx, createOp, core.WriteScope, func(ctx context.Context) (*CreateDatabaseInstanceOutput, error) {
+		return c.createInstance(ctx, in)
+	})
+}
+
+func (c *Client) createInstance(ctx context.Context, in *CreateDatabaseInstanceInput) (*CreateDatabaseInstanceOutput, error) {
 	body, err := c.planCreate(ctx, in)
 	if err != nil {
 		return nil, err
 	}
 	password := in.Password.Reveal()
+	if _, err := transport.CredentialScopeOf(ctx).Observe(password); err != nil {
+		return nil, &core.APIError{Operation: createOp, Code: "InvalidResponse", Message: "credential observation failed; request withheld", Err: err}
+	}
 	var raw json.RawMessage
 	var credentials []string
 	var fields []string
@@ -244,7 +253,7 @@ func (c *Client) CreateDatabaseInstance(ctx context.Context, in *CreateDatabaseI
 	}
 	out := &CreateDatabaseInstanceOutput{Instance: Instance{ID: id}}
 	err = c.poll(ctx, func(ctx context.Context) (bool, error) {
-		got, err := c.getInstance(ctx, &GetDatabaseInstanceInput{ID: id}, secrets)
+		got, _, err := c.instanceDecisionRead(ctx, createOp, id, transport.ReportNotFound, nil)
 		if core.IsNotFound(err) {
 			return false, nil
 		}

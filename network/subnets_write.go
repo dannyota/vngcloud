@@ -388,10 +388,9 @@ func checkSubnetNotInUse(ctx context.Context, c *Client, op, subnetID string) er
 // (subnetAssociationList). It fails closed: a failure listing the VPC's
 // network ACLs, or reading any one of them, returns that error instead of
 // ErrInUse, so DeleteSubnet also refuses in that case; the caller can
-// simply retry once the read succeeds. The one exception is a listed ACL
-// whose own detail read comes back core.ErrNotFound: it was deleted between
-// the list and this read, so it skips that ACL rather than failing closed,
-// since a gone ACL cannot hold the subnet.
+// simply retry once the read succeeds. A listed ACL whose own detail
+// read answers a 404 or 5xx is skipped only when a complete re-list omits
+// it; otherwise the guard refuses with InvalidResponse.
 //
 // listNetworkACLsInVPC also returns an ACL whose list NetworkID came back
 // empty, since that field is not reliably set (see its own doc comment);
@@ -407,10 +406,18 @@ func checkSubnetNotHeldByNetworkACL(ctx context.Context, c *Client, op, vpcID, s
 	for _, acl := range acls {
 		detail, err := c.GetNetworkACL(ctx, &GetNetworkACLInput{NetworkACLID: acl.UUID})
 		if err != nil {
-			if core.IsNotFound(err) {
-				// The ACL was deleted between the list above and this read;
-				// a gone ACL cannot hold the subnet.
+			var absent *aclAbsentError
+			if errors.As(err, &absent) {
 				continue
+			}
+			if core.IsNotFound(err) {
+				if found, listErr := c.aclFoundAfterServerError(ctx, acl.UUID); listErr == nil && !found {
+					continue
+				}
+				return aclAbsenceUnproven(op, acl.UUID)
+			}
+			if isACLServerError(err) {
+				return aclAbsenceUnproven(op, acl.UUID)
 			}
 			return fmt.Errorf("%s: could not confirm network ACL %s does not hold subnet %s: %w", op, acl.UUID, subnetID, err)
 		}
@@ -430,6 +437,10 @@ func checkSubnetNotHeldByNetworkACL(ctx context.Context, c *Client, op, vpcID, s
 		}
 	}
 	return nil
+}
+
+func aclAbsenceUnproven(op, aclID string) error {
+	return &core.APIError{Operation: op, Code: "InvalidResponse", Message: fmt.Sprintf("network ACL %s is no longer readable and a complete ACL list still shows it or could not be read; the subnet is not deleted", aclID)}
 }
 
 // listNetworkACLsInVPC walks every page of ListNetworkACLs and returns

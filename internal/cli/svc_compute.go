@@ -7,7 +7,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"danny.vn/vngcloud"
 	"danny.vn/vngcloud/compute"
 	"danny.vn/vngcloud/pricing"
 )
@@ -152,8 +151,10 @@ func createSSHKeyOp() Op[compute.Client] {
 // by its ID, per the CLI design's secret files contract, never by the write
 // or delete error's own text. The cleanup delete runs on a context detached
 // from ctx (context.WithoutCancel, with its own short timeout), so a
-// canceled command still cleans up the orphaned key; a NotFound from that
-// delete counts as cleanup succeeding, since the key is gone either way.
+// canceled command still cleans up the orphaned key. Cleanup counts as done
+// only when the delete succeeds or the service reports the key already
+// gone (sshKeyCleanupDone); any other failure, a 404 included, reports the
+// key as unconfirmed and sends no second delete.
 func callCreateSSHKey(cmd *cobra.Command, client *compute.Client, ctx context.Context, in any) (any, error) {
 	out, err := client.CreateSSHKey(ctx, in.(*compute.CreateSSHKeyInput))
 	if err != nil {
@@ -170,7 +171,7 @@ func callCreateSSHKey(cmd *cobra.Command, client *compute.Client, ctx context.Co
 	if writeErr := writeSecretFile(path, []byte(key)); writeErr != nil {
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), secretFileCleanupDeleteTimeout)
 		defer cancel()
-		if _, delErr := client.DeleteSSHKey(cleanupCtx, &compute.DeleteSSHKeyInput{SSHKeyID: out.SSHKey.ID}); delErr != nil && !vngcloud.IsNotFound(delErr) {
+		if _, delErr := client.DeleteSSHKey(cleanupCtx, &compute.DeleteSSHKeyInput{SSHKeyID: out.SSHKey.ID}); !sshKeyCleanupDone(delErr) {
 			return nil, newSecretFileCleanupFailed("ssh key", out.SSHKey.ID)
 		}
 		return nil, newSecretFileWriteFailed("ssh key", out.SSHKey.ID, writeErr)

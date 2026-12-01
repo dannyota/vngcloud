@@ -51,7 +51,7 @@ vngcloud volume create-volume --name <name> --zone-id <zone-id> --size <size> --
 
 Kind: Write, destructive.
 
-Destroys the volume's data; there is no undo. Refuses before deletion with error code VolumeInUse when a pre-delete read shows the volume attached to a server; detach it first. Without --no-wait, waits up to 5 minutes for the volume to reach 404 or DELETED; a timeout, or ERROR during that wait, is NotSettled or WriteFailed, but a rerun is always safe, since this command reads the volume first every time.
+Destroys the volume's data; there is no undo. Refuses before deletion with error code VolumeInUse when a pre-delete read shows the volume attached to a server; detach it first. A verified missing volume in the guard returns NotFound (exit 4); an unverified guard 404 or DELETE 404 returns InvalidResponse (exit 1). Without --no-wait, waits up to 5 minutes for a verified 404 or DELETED; an unverified 404 or timeout returns NotSettled (exit 1), and ERROR returns WriteFailed. A vServer endpoint override is refused before any request.
 
 If this resource is managed by OpenTofu or Terraform, a write made here drifts from that tracked state; keep such a resource's writes in the tool that manages it. The detail UUID must match --volume-id. Deletion requires AVAILABLE or ERROR, a null or empty serverId, a present empty serverIdList, and no listed serverNameList entries. A missing serverId, a missing or null serverIdList, conflicting, or unknown state sends no DELETE. Polling requests and sleeps use the earlier caller or five-minute deadline; late success cannot settle a write.
 

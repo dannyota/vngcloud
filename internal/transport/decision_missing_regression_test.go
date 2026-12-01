@@ -97,7 +97,7 @@ func TestReportOnlyReadDoesNotPublishAbsenceProof(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) }))
 	defer server.Close()
 	ctx, _ := WithCredentialScope(context.Background())
-	rule := &AbsenceRule{Name: "absence", Match: func(int, string, []byte) AbsenceMatch { return Absent }}
+	rule := &AbsenceRule{Name: "absence", Match: func(int, string, []byte, DecisionTarget) AbsenceMatch { return Absent }}
 	client := New(Config{DecisionRoutes: map[DecisionRouteID]DecisionRoute{"read": {Policy: PublicDecision, Match: func(DecisionTarget, *http.Request) bool { return true }, Absence: rule}}})
 	descriptor := DecisionRequest{Route: "read", Method: http.MethodGet, URL: server.URL, Missing: ReportNotFound, AbsenceRule: "absence"}
 	receipt, err := client.DoDecisionJSON(ctx, Request{URL: server.URL, SkipAuth: true, Decision: &descriptor}, &struct{}{})

@@ -103,7 +103,7 @@ func (c *Client) readSyntheticQuotaPresence(ctx context.Context, op string, cred
 		if !obj.invalid && len(obj.fields) == 1 && message == "Not found synthetic quota" {
 			return nil, true, nil
 		}
-		return nil, false, monitorReadError(op, 404, "NotFound", "quota response withheld", nil)
+		return nil, false, monitorReadError(op, 0, "InvalidResponse", "quota response withheld", nil)
 	}
 	q, err := decodeQuota(op, raw)
 	if err == nil {
@@ -319,7 +319,7 @@ func (c *Client) syntheticCreateReconciler(op string, t syntheticCreateTerms, se
 		if q.Status != QuotaStatusActive || q.PackageID != t.pkg.ID || q.StartTime.Before(sentAt) || !q.EndTime.After(q.StartTime) {
 			return quotaAttemptResolution{}, nil
 		}
-		detail, err := c.readSyntheticDetail(ctx, op, *q, credentials)
+		detail, err := c.readSyntheticDetail(ctx, op, *q, credentials, false)
 		if err != nil {
 			return quotaAttemptResolution{}, err
 		}

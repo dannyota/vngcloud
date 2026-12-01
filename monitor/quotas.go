@@ -79,6 +79,34 @@ func monitorCredentialContext(ctx context.Context, credentials *monitorReadCrede
 	return ctx, scope, nil
 }
 
+func quotaTransportError(op string, status int, err error) error {
+	if limit := core.CredentialLimitError(op, err); limit != nil {
+		return limit
+	}
+	if monitorReadSDKError(err) {
+		return err
+	}
+	if errors.Is(err, transport.ErrBodyTooLarge) {
+		return monitorReadError(op, status, "ResponseTooLarge", "quota response exceeded size limit", err)
+	}
+	var api *core.APIError
+	if errors.As(err, &api) {
+		safe := *api
+		safe.Operation = op
+		if safe.StatusCode == 0 && status > 0 {
+			safe.StatusCode = status
+		}
+		safe.Code = core.ResolvedCode(safe.StatusCode, "")
+		if safe.Code == "" {
+			safe.Code = "InvalidResponse"
+		}
+		safe.Message = "quota response withheld"
+		safe.Err = monitorReadError(op, safe.StatusCode, safe.Code, safe.Message, api.Err).Err
+		return &safe
+	}
+	return monitorReadError(op, status, "InvalidResponse", "quota request failed; cause withheld", err)
+}
+
 func (c *Client) quotaRequestOutcome(ctx context.Context, req transport.Request, credentials *monitorReadCredentials) (json.RawMessage, int, error, bool) {
 	op := req.Operation
 	ctx, scope, scopeErr := monitorCredentialContext(ctx, credentials)
@@ -102,31 +130,7 @@ func (c *Client) quotaRequestOutcome(ctx context.Context, req transport.Request,
 	}
 
 	if err != nil {
-		if limit := core.CredentialLimitError(op, err); limit != nil {
-			return nil, status, limit, notSent
-		}
-		if monitorReadSDKError(err) {
-			return nil, status, err, notSent
-		}
-		if errors.Is(err, transport.ErrBodyTooLarge) {
-			return nil, status, monitorReadError(op, status, "ResponseTooLarge", "quota response exceeded size limit", err), notSent
-		}
-		var api *core.APIError
-		if errors.As(err, &api) {
-			safe := *api
-			safe.Operation = op
-			if safe.StatusCode == 0 && status > 0 {
-				safe.StatusCode = status
-			}
-			safe.Code = core.ResolvedCode(safe.StatusCode, "")
-			if safe.Code == "" {
-				safe.Code = "InvalidResponse"
-			}
-			safe.Message = "quota response withheld"
-			safe.Err = monitorReadError(op, safe.StatusCode, safe.Code, safe.Message, api.Err).Err
-			return nil, status, &safe, notSent
-		}
-		return nil, status, monitorReadError(op, status, "InvalidResponse", "quota request failed; cause withheld", err), notSent
+		return nil, status, quotaTransportError(op, status, err), notSent
 	}
 	if req.Once && len(bytes.TrimSpace(raw)) == 0 && (status == http.StatusOK || status == http.StatusNoContent) {
 		return nil, status, nil, false
@@ -171,7 +175,7 @@ func monitorReadCause(cause error) error {
 		context.Canceled, context.DeadlineExceeded, io.EOF, io.ErrUnexpectedEOF,
 		io.ErrClosedPipe, net.ErrClosed, syscall.ECONNREFUSED, syscall.ECONNRESET,
 		transport.ErrBodyTooLarge, transport.ErrCredentialLimit, core.ErrAuth, core.ErrPermission,
-		core.ErrNotFound, core.ErrRateLimited, core.ErrInvalidConfig, core.ErrInvalidInput,
+		core.ErrNotFound, core.ErrRateLimited, core.ErrInvalidConfig, core.ErrInvalidInput, transport.ErrDecisionRevoked,
 	} {
 		if errors.Is(cause, sentinel) {
 			causes = append(causes, sentinel)

@@ -96,7 +96,9 @@ const storageCreateS3KeyNote = storageProjectIDNote + storageRegionNote + " Need
 	"request. The printed `SecretKey` is always `[redacted]` and `SecretFile` names the path. If writing the " +
 	"file fails, or the response holds no secret, the command deletes the new key and exits 1 with error " +
 	"code `SecretFileFailed`; if that delete also fails, the message names the key by its ID so it can be " +
-	"deleted with delete-s3-key. If the create fails in a way that may have reached the server, the message " +
+	"deleted with delete-s3-key. A key counts as deleted only when the delete succeeds or answers HTTP 200 with envelope " +
+	"code `114`; a 404, a redirect or any other failure is reported as a failed delete, and no second delete is sent. " +
+	"If the create fails in a way that may have reached the server, the message " +
 	"says a key may exist: compare a pre-create key baseline and establish creation ownership before " +
 	"cleanup. An unfamiliar `UserKeyID` alone never authorizes deletion. " +
 	"With `--service-account-id <id>` the command creates the key, attaches it to that service account, and only " +

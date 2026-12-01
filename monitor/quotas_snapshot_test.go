@@ -4,13 +4,11 @@ import (
 	"context"
 	"net/http"
 	"testing"
-
-	"danny.vn/vngcloud/internal/testutil"
 )
 
 func TestQuotaLifecycleReturnsIndependentLedgerResult(t *testing.T) {
 	s := &lifecycleServer{kind: "sms", quota: func(int32) string { return lifecycleFixture(t, "sms", nil) }, send: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }}
-	c := New(testutil.NewRetryConfig(t, s.handler(t)))
+	c := New(newQuotaConfig(t, s.handler(t)))
 	emailFakeClock(c)
 	out, err := c.runQuotaLifecycle(context.Background(), quotaLifecycleInput{op: "monitor.test", kind: "sms", enabled: false})
 	attempt := c.quotaAttempts["sms"]

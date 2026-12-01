@@ -199,7 +199,8 @@ type DeleteServiceAccountOutput struct{}
 // DeleteServiceAccount deletes a service account. The guard runs first and
 // blocks deletion when it refuses: ErrSelfChange if the caller is a service
 // account, or ErrPrivilegedChange if the target holds a privileged policy. DELETE is
-// idempotent and keeps the transport's own retries.
+// idempotent and keeps the transport's own retries. The guard reads and the
+// DELETE refuse redirects.
 func (c *Client) DeleteServiceAccount(ctx context.Context, in *DeleteServiceAccountInput) (*DeleteServiceAccountOutput, error) {
 	const op = "iam.DeleteServiceAccount"
 	if err := core.CheckRequired(op, in); err != nil {
@@ -228,10 +229,11 @@ func (c *Client) DeleteServiceAccount(ctx context.Context, in *DeleteServiceAcco
 	defer func() { clear(sent) }()
 
 	req := transport.Request{
-		Operation: op,
-		Method:    http.MethodDelete,
-		URL:       c.accountsURL([]string{"service-accounts", in.ServiceAccountID}, nil),
-		OK:        []int{204},
+		Operation:  op,
+		Method:     http.MethodDelete,
+		URL:        c.accountsURL([]string{"service-accounts", in.ServiceAccountID}, nil),
+		OK:         []int{204},
+		NoRedirect: true,
 	}
 	err := c.c.DoJSON(ctx, opts.request(req, &sent), nil)
 	opts.collect(sent)

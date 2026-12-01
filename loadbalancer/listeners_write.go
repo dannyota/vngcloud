@@ -536,9 +536,10 @@ type DeleteListenerOutput struct{}
 //
 // DELETE is idempotent and keeps the transport's normal retries; a retry
 // that finds the listener already gone returns core.ErrNotFound. Without
-// NoWait, DeleteListener then waits, within the child bound, for the
-// listener to 404 while the load balancer is no longer busy, the same wait
-// DeletePool's doc comment describes.
+// NoWait, DeleteListener then waits, within the child bound, until the load
+// balancer's listener list omits the listener while the load balancer is
+// present and not busy; a 404, a redirect, an over-cap list, or a missing
+// load balancer ends the wait as ErrNotSettled.
 func (c *Client) DeleteListener(ctx context.Context, in *DeleteListenerInput) (*DeleteListenerOutput, error) {
 	const op = "loadbalancer.DeleteListener"
 	if err := core.CheckRequired(op, in); err != nil {
@@ -550,52 +551,21 @@ func (c *Client) DeleteListener(ctx context.Context, in *DeleteListenerInput) (*
 	if err := core.CheckPathID(op, "ListenerID", in.ListenerID); err != nil {
 		return nil, err
 	}
+	return core.Scoped(ctx, op, core.WriteScope, func(ctx context.Context) (*DeleteListenerOutput, error) {
+		return c.deleteListener(ctx, op, in)
+	})
+}
 
+func (c *Client) deleteListener(ctx context.Context, op string, in *DeleteListenerInput) (*DeleteListenerOutput, error) {
 	unlock, err := c.lockLoadBalancer(ctx, in.LoadBalancerID)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
-
-	if _, err := waitPreWriteReady(c, ctx, op, in.LoadBalancerID, "listener", in.ListenerID, func(ctx context.Context) (struct{}, string, error) {
-		out, err := c.GetListener(ctx, &GetListenerInput{LoadBalancerID: in.LoadBalancerID, ListenerID: in.ListenerID})
-		if err != nil {
-			return struct{}{}, "", err
-		}
-		return struct{}{}, out.Listener.ProgressStatus, nil
-	}); err != nil {
+	accepted, err := c.deleteChild(ctx, op, in.LoadBalancerID, "listener", in.ListenerID, in.NoWait, nil)
+	if err != nil && !accepted {
 		return nil, err
 	}
-
-	projectID, err := c.c.RequireProjectID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	req := transport.Request{
-		Operation: op,
-		Method:    http.MethodDelete,
-		URL:       c.lbURL([]string{projectID, "loadBalancers", in.LoadBalancerID, "listeners", in.ListenerID}, nil),
-		OK:        httpStatusOKWrite,
-	}
-	if err := sendWithBusyResend(ctx, listenerBusyWaiter(c, op, in.LoadBalancerID, in.ListenerID), func() error {
-		return c.c.DoJSON(ctx, req, nil)
-	}); err != nil {
-		return nil, err
-	}
-
-	if in.NoWait {
-		return &DeleteListenerOutput{}, nil
-	}
-	err = c.waitChildDeleted(ctx, op, in.LoadBalancerID, "listener", in.ListenerID, func(ctx context.Context) (string, bool, error) {
-		out, err := c.GetListener(ctx, &GetListenerInput{LoadBalancerID: in.LoadBalancerID, ListenerID: in.ListenerID})
-		if err != nil {
-			if core.IsNotFound(err) {
-				return "", true, nil
-			}
-			return "", false, err
-		}
-		return out.Listener.ProgressStatus, false, nil
-	})
 	return &DeleteListenerOutput{}, err
 }
 

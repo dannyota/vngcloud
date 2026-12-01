@@ -386,7 +386,7 @@ func TestLoadBalancerDeleteLoadBalancerWithYesSendsDelete(t *testing.T) {
 			}
 		},
 	})
-	root, _, stderr := newSvcRoot(t, fixture)
+	root, stderr := newDecisionSvcRoot(t, fixture)
 	root.SetArgs(append([]string{"--region", "hcm-3", "--project-id", "proj-1"},
 		append(validDeleteLoadBalancerArgs, "--yes")...))
 	if err := root.ExecuteContext(context.Background()); err != nil {

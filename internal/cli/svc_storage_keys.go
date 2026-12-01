@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/spf13/cobra"
 
@@ -107,23 +108,22 @@ func safeS3KeyFollowupError(err error, secret string) error {
 
 // deleteUnusableS3Key deletes a key nobody can use. It runs on a context
 // detached from ctx with its own timeout, so a canceled command still cleans
-// up, and a delete that succeeds or answers code 114 counts as done. The error it returns names the key only
-// by its ID.
+// up. Only a delete that succeeds or answers HTTP 200 with code 114 counts as
+// done; a 404 or a redirect leaves the key unconfirmed. The error it returns
+// names the key only by its ID.
 func deleteUnusableS3Key(client *storage.Client, ctx context.Context, in *storage.CreateS3KeyInput, keyID string) error {
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), secretFileCleanupDeleteTimeout)
 	defer cancel()
 	_, err := client.DeleteS3Key(cleanupCtx, &storage.DeleteS3KeyInput{
 		Region: in.Region, ProjectID: in.ProjectID, UserKeyID: keyID,
 	})
-	if err != nil && !vngcloud.IsNotFound(err) && !isKeyAlreadyDeleted(err) {
+	if !s3KeyCleanupDone(err) {
 		return newSecretFileCleanupFailed("s3 key", keyID)
 	}
 	return nil
 }
 
-// isKeyAlreadyDeleted reports the server's answer for a key that is already
-// gone: envelope code 114, not NotFound.
 func isKeyAlreadyDeleted(err error) bool {
 	var apiErr *vngcloud.APIError
-	return errors.As(err, &apiErr) && apiErr.Code == "114"
+	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusOK && apiErr.Code == "114"
 }

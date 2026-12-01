@@ -203,7 +203,7 @@ vngcloud monitor delete-log-project --log-project-id <log-project-id> --yes
 
 Kind: Write, destructive.
 
-Deletes an ACTIVE Email or SMS quota with auto-renew and POC off. Requires --yes; read-only refuses before requests. --expected-quota-id binds the intended snapshot, but the kind-wide server request has no conditional identity guard. Deleted quotas cannot be recovered by these commands. Purge remains unavailable. Partial output includes Stage on uncertain errors. Reconcile with reads and console billing; never retry automatically. See Monitor Quotas.
+Deletes an ACTIVE Email or SMS quota with auto-renew and POC off. Requires --yes; read-only refuses before requests. --expected-quota-id binds the intended snapshot, but the kind-wide server request has no conditional identity guard. Deleted quotas cannot be recovered by these commands. Purge remains unavailable. Verifies the principal before and after the single DELETE, refuses redirects, and confirms deletion only from the quota read's exact 404 body; any other 404 is InvalidResponse before the send and NotSettled after it. Partial output includes Stage on uncertain errors. Reconcile with reads and console billing; never retry automatically. See Monitor Quotas.
 
 | Flag | Type | Required |
 |-|-|-|
@@ -219,7 +219,7 @@ vngcloud monitor get-notification-quota --kind SMS
 
 Kind: Write, destructive.
 
-Deleting this quota permanently deletes every synthetic check. Requires --yes and --expected-quota-id. Only ACTIVE unexpired quotas with POC and auto-renew off are supported. Purge and --query refuse. Read-only refuses before requests. Every return prints Quota, Stage, Purged false, and Effect, including preflight errors. Sends the ID-less DELETE once and confirms only exact quota-route absence within 60 seconds. The target snapshot cannot prove which resource the server deleted; a replacement race remains. NotSettled retains the attempt. Never recreate checks or quota automatically; use read-only reconciliation. See [Synthetic deletion](Monitor-Synthetic-Quota.md#delete).
+Deleting this quota permanently deletes every synthetic check. Requires --yes and --expected-quota-id. Only ACTIVE unexpired quotas with POC and auto-renew off are supported. Purge and --query refuse. Read-only refuses before requests. Every return prints Quota, Stage, Purged false, and Effect, including preflight errors. Sends the ID-less DELETE once and confirms only exact quota-route absence under the same verified principal within 60 seconds; an unproven 404 is never NotFound. The target snapshot cannot prove which resource the server deleted; a replacement race remains. NotSettled retains the attempt. Never recreate checks or quota automatically; use read-only reconciliation. See [Synthetic deletion](Monitor-Synthetic-Quota.md#delete).
 
 | Flag | Type | Required |
 |-|-|-|

@@ -231,7 +231,7 @@ func TestDeleteClusterPreflightAndWait(t *testing.T) {
 			c := writeTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 				calls++
 				if !exists || calls == 3 {
-					http.NotFound(w, r)
+					w.WriteHeader(http.StatusNotFound)
 					return
 				}
 				if calls == 1 {

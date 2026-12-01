@@ -12,14 +12,14 @@ import (
 const (
 	// DecisionProjects identifies the project inventory read.
 	DecisionProjects transport.DecisionRouteID = "vserver.projects.get"
+	// DecisionServerGet identifies the server detail read.
+	DecisionServerGet transport.DecisionRouteID = "vserver.server.get"
+	// DecisionServerDelete identifies the server deletion.
+	DecisionServerDelete transport.DecisionRouteID = "vserver.server.delete"
 	// DecisionVolumeGet identifies the volume detail read.
 	DecisionVolumeGet transport.DecisionRouteID = "vserver.volume.get"
 	// DecisionVolumeDelete identifies the volume deletion.
 	DecisionVolumeDelete transport.DecisionRouteID = "vserver.volume.delete"
-	// DecisionSyntheticGet identifies the synthetic quota read.
-	DecisionSyntheticGet transport.DecisionRouteID = "monitor.synthetic.get"
-	// DecisionSyntheticDelete identifies the synthetic quota deletion.
-	DecisionSyntheticDelete transport.DecisionRouteID = "monitor.synthetic.delete"
 	// DecisionClusterGet identifies the VKS cluster detail read.
 	DecisionClusterGet transport.DecisionRouteID = "vks.cluster.get"
 	// DecisionClusterDelete identifies the VKS cluster deletion.
@@ -38,28 +38,43 @@ func decisionRoutes(region string) map[transport.DecisionRouteID]transport.Decis
 			return matchDecisionURL(req, method, defaults.VServer+"v2/"+url.PathEscape(target.Project.ID)+"/volumes/"+url.PathEscape(target.ResourceID))
 		}
 	}
+	server := func(method string) func(transport.DecisionTarget, *http.Request) bool {
+		return func(target transport.DecisionTarget, req *http.Request) bool {
+			if target.Product != routes.ProductVServer || target.Region != region || target.ResourceID == "" || target.Project.Product != routes.ProductVServer || target.Project.Region != region || target.Project.ID == "" || req == nil {
+				return false
+			}
+			copy := *req
+			if method == http.MethodDelete {
+				copy.ContentLength = 0
+			}
+			return matchDecisionURL(&copy, method, defaults.VServer+"v2/"+url.PathEscape(target.Project.ID)+"/servers/"+url.PathEscape(target.ResourceID))
+		}
+	}
+	absence := &transport.AbsenceRule{Name: VServerMessageAbsence, Match: transport.MessageIDAbsence}
 	projects := func(target transport.DecisionTarget, req *http.Request) bool {
 		return target.Product == routes.ProductVServer && target.Region == region && matchDecisionURL(req, http.MethodGet, defaults.VServer+"v1/projects")
-	}
-	synthetic := func(method string) func(transport.DecisionTarget, *http.Request) bool {
-		return func(target transport.DecisionTarget, req *http.Request) bool {
-			return target.Product == routes.ProductMonitor && target.Region == region && target.ResourceID == "" && matchDecisionURL(req, method, defaults.Monitor+"billing-api/v1/synthetic/quota")
-		}
 	}
 	cluster := func(method string) func(transport.DecisionTarget, *http.Request) bool {
 		return func(target transport.DecisionTarget, req *http.Request) bool {
 			return defaults.VKS != "" && target.Product == routes.ProductVKS && target.Region == region && target.ResourceID != "" && matchDecisionURL(req, method, defaults.VKS+"v1/clusters/"+url.PathEscape(target.ResourceID))
 		}
 	}
-	return map[transport.DecisionRouteID]transport.DecisionRoute{
-		DecisionProjects:        {Match: projects, Policy: transport.VerifyPrincipal, ProjectNamespace: routes.ProductVServer, Probes: projectProbes},
-		DecisionVolumeGet:       {Match: volume(http.MethodGet), Policy: transport.VerifyPrincipal, ProjectNamespace: routes.ProductVServer, Probes: projectProbes},
-		DecisionVolumeDelete:    {Match: volume(http.MethodDelete), Policy: transport.VerifyPrincipal, ProjectNamespace: routes.ProductVServer, Probes: projectProbes, NeedsGuard: true},
-		DecisionSyntheticGet:    {Match: synthetic(http.MethodGet), Policy: transport.VerifyPrincipal, Probes: callerProbe},
-		DecisionSyntheticDelete: {Match: synthetic(http.MethodDelete), Policy: transport.VerifyPrincipal, Probes: callerProbe, NeedsGuard: true, Once: true},
-		DecisionClusterGet:      {Match: cluster(http.MethodGet), Policy: transport.SameCredential, Probes: callerProbe},
-		DecisionClusterDelete:   {Match: cluster(http.MethodDelete), Policy: transport.SameCredential, Probes: callerProbe, NeedsGuard: true, Once: true},
+	table := map[transport.DecisionRouteID]transport.DecisionRoute{
+		DecisionProjects:      {Match: projects, Policy: transport.VerifyPrincipal, ProjectNamespace: routes.ProductVServer, Probes: projectProbes},
+		DecisionServerGet:     {Match: server(http.MethodGet), Policy: transport.VerifyPrincipal, ProjectNamespace: routes.ProductVServer, Probes: projectProbes, Absence: absence},
+		DecisionServerDelete:  {Match: server(http.MethodDelete), Policy: transport.VerifyPrincipal, ProjectNamespace: routes.ProductVServer, Probes: projectProbes, NeedsGuard: true, OpaqueSuccess: []int{http.StatusAccepted}},
+		DecisionVolumeGet:     {Match: volume(http.MethodGet), Policy: transport.VerifyPrincipal, ProjectNamespace: routes.ProductVServer, Probes: projectProbes, Absence: absence},
+		DecisionVolumeDelete:  {Match: volume(http.MethodDelete), Policy: transport.VerifyPrincipal, ProjectNamespace: routes.ProductVServer, Probes: projectProbes, NeedsGuard: true, OpaqueSuccess: []int{http.StatusAccepted}},
+		DecisionClusterGet:    {Match: cluster(http.MethodGet), Policy: transport.SameCredential, Probes: callerProbe, Absence: &transport.AbsenceRule{Name: AbsenceCluster, Match: clusterAbsence}},
+		DecisionClusterDelete: {Match: cluster(http.MethodDelete), Policy: transport.SameCredential, Probes: callerProbe, NeedsGuard: true, Once: true, EmptySuccess: []int{http.StatusOK, http.StatusAccepted}},
 	}
+	addNetworkDecisionRoutes(table, region, defaults.VServer)
+	addGLBDecisionRoutes(table, region)
+	addMonitorDecisionRoutes(table, region, defaults.Monitor)
+	for id, row := range lbFamilyDecisionRoutes(region, defaults, projectProbes, callerProbe) {
+		table[id] = row
+	}
+	return table
 }
 
 func matchDecisionURL(req *http.Request, method, raw string) bool {
