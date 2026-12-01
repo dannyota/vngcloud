@@ -34,8 +34,12 @@ Consequences for the absence rules:
   token in it; the message text is otherwise not matched.
 - SSH key absence is HTTP 200 with `data: null`, so its route declares an
   envelope rule; a plain 404 there is not evidence.
-- NAT and the GLB listener under a missing parent return 500, so absence for
-  them comes only from complete inventory, as their designs already require.
+- NAT detail returns 500 for a missing NAT, so NAT absence comes only from
+  complete inventory, as its design requires.
+- A GLB listener under a missing parent returns 500 `internal_error`. The
+  approved GLB rule still needs the exact child's detail signal under a
+  present parent, which was not observed, so GLB child absence stays
+  unproven until that capture exists.
 - VKS absence is an empty 404 under the same credential.
 - Routes whose present-parent variants were not observed (vLB and GLB
   children under an existing parent, route tables with an existing parent

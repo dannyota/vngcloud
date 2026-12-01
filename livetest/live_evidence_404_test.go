@@ -4,8 +4,13 @@ package livetest_test
 
 import (
 	"context"
+	"io"
+	"net/http"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -26,6 +31,23 @@ import (
 const (
 	evidenceRegion     = "hcm-3"
 	evidenceVNetOrigin = "https://hcm-3-vnetwork.console.greennode.ai/vnetwork-gateway/"
+)
+
+var (
+	evidenceAllowMessage = evidenceAllow{Keys: []string{"message"}}
+	evidenceAllowSSHKey  = evidenceAllow{Keys: []string{"data"}}
+	evidenceAllowNAT     = evidenceAllow{Literals: map[string][]string{"message": {"Internal error"}, "success": {"false"}}}
+	evidenceAllowVDB     = evidenceAllow{
+		Keys:     []string{"errors", "fieldError", "typeError", "action", "request"},
+		Literals: map[string][]string{"code": {"404"}, "message": {"not_found", "Resource not found"}},
+	}
+	evidenceAllowGLB = evidenceAllow{
+		Keys:     []string{"error"},
+		Literals: map[string][]string{"code": {"global_load_balancer_not_found", "internal_error"}},
+	}
+	evidenceAllowQuota  = evidenceAllow{Literals: map[string][]string{"message": {"Not found synthetic quota"}}}
+	evidenceAllowDetail = evidenceAllow{Literals: map[string][]string{"message": {"Could not find resource quota"}}}
+	evidenceAllowSA     = evidenceAllow{Keys: []string{"errors", "message"}, Literals: map[string][]string{"code": {"NOT_FOUND_SA"}}}
 )
 
 type evidenceFixedEndpoint struct{ base string }
@@ -53,13 +75,14 @@ type evidenceSpec struct {
 	random      map[string]evidenceRandom
 	primary     string
 	speculative bool
+	allow       evidenceAllow
 }
 
 func evidenceFirstID[T any](items []T, err error, id func(T) string) string {
 	if err != nil || len(items) == 0 {
 		return ""
 	}
-	return id(items[0])
+	return evidenceSafeID(id(items[0]))
 }
 
 func evidenceDiscover(ctx context.Context, cfg vngcloud.Config) evidenceParents {
@@ -85,7 +108,7 @@ func evidenceDiscover(ctx context.Context, cfg vngcloud.Config) evidenceParents 
 		for _, zone := range zones.Items {
 			if strings.TrimRight(zone.DashboardURL, "/") == "https://"+evidenceRegion+"-vnetwork.console.greennode.ai" ||
 				strings.TrimRight(zone.GatewayURL, "/") == strings.TrimRight(evidenceVNetOrigin, "/") {
-				p.zone = zone.UUID
+				p.zone = evidenceSafeID(zone.UUID)
 				matches++
 			}
 		}
@@ -191,66 +214,66 @@ func (p evidenceParents) specs() []evidenceSpec {
 	poolRandom := evidenceRandom{p.glbPool, "pool-"}
 	vpcRandom := evidenceRandom{p.vpc, "net-"}
 	return []evidenceSpec{
-		{label: "compute.server.get", product: routes.ProductVServer, version: "v2", parts: []string{"{project}", "servers", "{id}"}, primary: "id",
+		{label: "compute.server.get", allow: evidenceAllowMessage, product: routes.ProductVServer, version: "v2", parts: []string{"{project}", "servers", "{id}"}, primary: "id",
 			random: map[string]evidenceRandom{"id": {p.server, "ins-"}}},
-		{label: "compute.sshkey.get", product: routes.ProductVServer, version: "v2", parts: []string{"{project}", "sshKeys", "{id}"}, primary: "id",
+		{label: "compute.sshkey.get", allow: evidenceAllowSSHKey, product: routes.ProductVServer, version: "v2", parts: []string{"{project}", "sshKeys", "{id}"}, primary: "id",
 			random: map[string]evidenceRandom{"id": {p.sshKey, ""}}},
-		{label: "volume.get", product: routes.ProductVServer, version: "v2", parts: []string{"{project}", "volumes", "{id}"}, primary: "id",
+		{label: "volume.get", allow: evidenceAllowMessage, product: routes.ProductVServer, version: "v2", parts: []string{"{project}", "volumes", "{id}"}, primary: "id",
 			random: map[string]evidenceRandom{"id": {p.volume, "vol-"}}},
-		{label: "network.vpc.get", product: routes.ProductVServer, version: "v2", parts: []string{"{project}", "networks", "{id}"}, primary: "id",
+		{label: "network.vpc.get", allow: evidenceAllowMessage, product: routes.ProductVServer, version: "v2", parts: []string{"{project}", "networks", "{id}"}, primary: "id",
 			random: map[string]evidenceRandom{"id": vpcRandom}},
-		{label: "network.subnet.get/vpc-missing", product: routes.ProductVServer, version: "v2", parts: []string{"{project}", "networks", "{vpc}", "subnets", "{id}"}, primary: "id",
+		{label: "network.subnet.get/vpc-missing", allow: evidenceAllowMessage, product: routes.ProductVServer, version: "v2", parts: []string{"{project}", "networks", "{vpc}", "subnets", "{id}"}, primary: "id",
 			random: map[string]evidenceRandom{"vpc": vpcRandom, "id": {p.subnet, "sub-"}}},
-		{label: "network.subnet.get/vpc-present", product: routes.ProductVServer, version: "v2", parts: []string{"{project}", "networks", "{vpc}", "subnets", "{id}"}, primary: "id",
+		{label: "network.subnet.get/vpc-present", allow: evidenceAllowMessage, product: routes.ProductVServer, version: "v2", parts: []string{"{project}", "networks", "{vpc}", "subnets", "{id}"}, primary: "id",
 			real: map[string]string{"vpc": p.vpc}, random: map[string]evidenceRandom{"id": {p.subnet, "sub-"}}},
-		{label: "network.routetable.get", product: routes.ProductVServer, version: "v2", parts: []string{"{project}", "route-table", "{id}"}, primary: "id",
+		{label: "network.routetable.get", allow: evidenceAllowMessage, product: routes.ProductVServer, version: "v2", parts: []string{"{project}", "route-table", "{id}"}, primary: "id",
 			random: map[string]evidenceRandom{"id": {p.routeTable, "rt-"}}},
-		{label: "network.nat.get", product: routes.ProductVNet, version: "vnetwork/v1", parts: []string{"{zone}", "{project}", "nats", "{id}"}, primary: "id",
+		{label: "network.nat.get", allow: evidenceAllowNAT, product: routes.ProductVNet, version: "vnetwork/v1", parts: []string{"{zone}", "{project}", "nats", "{id}"}, primary: "id",
 			real: map[string]string{"zone": p.zone}, random: map[string]evidenceRandom{"id": {p.nat, "nat-"}}},
-		{label: "network.endpoint.get", product: routes.ProductVNet, version: "vnetwork/v1", parts: []string{"{zone}", "{project}", "endpoints", "{id}"}, primary: "id",
+		{label: "network.endpoint.get", allow: evidenceAllowNAT, product: routes.ProductVNet, version: "vnetwork/v1", parts: []string{"{zone}", "{project}", "endpoints", "{id}"}, primary: "id",
 			real: map[string]string{"zone": p.zone}, random: map[string]evidenceRandom{"id": {"", "enp-"}}, speculative: true},
-		{label: "vks.cluster.get", product: routes.ProductVKS, version: "v1", parts: []string{"clusters", "{id}"}, primary: "id",
+		{label: "vks.cluster.get", allow: evidenceAllow{}, product: routes.ProductVKS, version: "v1", parts: []string{"clusters", "{id}"}, primary: "id",
 			random: map[string]evidenceRandom{"id": {p.cluster, "k8s-"}}},
-		{label: "vdb.instance.get", product: routes.ProductDatabase, version: "vdb-relational/v1", parts: []string{"database-instances", "id", "{id}"}, primary: "id",
+		{label: "vdb.instance.get", allow: evidenceAllowVDB, product: routes.ProductDatabase, version: "vdb-relational/v1", parts: []string{"database-instances", "id", "{id}"}, primary: "id",
 			random: map[string]evidenceRandom{"id": {p.databaseInstance, ""}}},
-		{label: "glb.lb.get", product: routes.ProductGLB, version: "v1", parts: []string{"global-load-balancers", "{id}"}, primary: "id",
+		{label: "glb.lb.get", allow: evidenceAllowGLB, product: routes.ProductGLB, version: "v1", parts: []string{"global-load-balancers", "{id}"}, primary: "id",
 			random: map[string]evidenceRandom{"id": glbRandom}},
-		{label: "glb.pool.get/lb-missing", product: routes.ProductGLB, version: "v1", parts: []string{"global-load-balancers", "{glb}", "global-pools", "{id}"}, primary: "id",
+		{label: "glb.pool.get/lb-missing", allow: evidenceAllowGLB, product: routes.ProductGLB, version: "v1", parts: []string{"global-load-balancers", "{glb}", "global-pools", "{id}"}, primary: "id",
 			random: map[string]evidenceRandom{"glb": glbRandom, "id": poolRandom}},
-		{label: "glb.pool.get/lb-present", product: routes.ProductGLB, version: "v1", parts: []string{"global-load-balancers", "{glb}", "global-pools", "{id}"}, primary: "id",
+		{label: "glb.pool.get/lb-present", allow: evidenceAllowGLB, product: routes.ProductGLB, version: "v1", parts: []string{"global-load-balancers", "{glb}", "global-pools", "{id}"}, primary: "id",
 			real: map[string]string{"glb": p.glb}, random: map[string]evidenceRandom{"id": poolRandom}},
-		{label: "glb.listener.get/lb-missing", product: routes.ProductGLB, version: "v1", parts: []string{"global-load-balancers", "{glb}", "global-listeners", "{id}"}, primary: "id",
+		{label: "glb.listener.get/lb-missing", allow: evidenceAllowGLB, product: routes.ProductGLB, version: "v1", parts: []string{"global-load-balancers", "{glb}", "global-listeners", "{id}"}, primary: "id",
 			random: map[string]evidenceRandom{"glb": glbRandom, "id": {p.glbListener, "lis-"}}},
-		{label: "glb.listener.get/lb-present", product: routes.ProductGLB, version: "v1", parts: []string{"global-load-balancers", "{glb}", "global-listeners", "{id}"}, primary: "id",
+		{label: "glb.listener.get/lb-present", allow: evidenceAllowGLB, product: routes.ProductGLB, version: "v1", parts: []string{"global-load-balancers", "{glb}", "global-listeners", "{id}"}, primary: "id",
 			real: map[string]string{"glb": p.glb}, random: map[string]evidenceRandom{"id": {p.glbListener, "lis-"}}},
-		{label: "glb.group.get/lb-missing", product: routes.ProductGLB, version: "v1", parts: []string{"global-load-balancers", "{glb}", "global-pools", "{pool}", "pool-members", "{id}"}, primary: "id",
+		{label: "glb.group.get/lb-missing", allow: evidenceAllowGLB, product: routes.ProductGLB, version: "v1", parts: []string{"global-load-balancers", "{glb}", "global-pools", "{pool}", "pool-members", "{id}"}, primary: "id",
 			random: map[string]evidenceRandom{"glb": glbRandom, "pool": poolRandom, "id": {p.glbGroup, ""}}},
-		{label: "glb.group.get/pool-missing", product: routes.ProductGLB, version: "v1", parts: []string{"global-load-balancers", "{glb}", "global-pools", "{pool}", "pool-members", "{id}"}, primary: "id",
+		{label: "glb.group.get/pool-missing", allow: evidenceAllowGLB, product: routes.ProductGLB, version: "v1", parts: []string{"global-load-balancers", "{glb}", "global-pools", "{pool}", "pool-members", "{id}"}, primary: "id",
 			real: map[string]string{"glb": p.glb}, random: map[string]evidenceRandom{"pool": poolRandom, "id": {p.glbGroup, ""}}},
-		{label: "glb.group.get/pool-present", product: routes.ProductGLB, version: "v1", parts: []string{"global-load-balancers", "{glb}", "global-pools", "{pool}", "pool-members", "{id}"}, primary: "id",
+		{label: "glb.group.get/pool-present", allow: evidenceAllowGLB, product: routes.ProductGLB, version: "v1", parts: []string{"global-load-balancers", "{glb}", "global-pools", "{pool}", "pool-members", "{id}"}, primary: "id",
 			real: map[string]string{"glb": p.glb, "pool": p.glbPool}, random: map[string]evidenceRandom{"id": {p.glbGroup, ""}}},
-		{label: "vlb.lb.get", product: routes.ProductVLB, version: "v2", parts: []string{"{project}", "loadBalancers", "{id}"}, primary: "id",
+		{label: "vlb.lb.get", allow: evidenceAllowMessage, product: routes.ProductVLB, version: "v2", parts: []string{"{project}", "loadBalancers", "{id}"}, primary: "id",
 			random: map[string]evidenceRandom{"id": lbRandom}},
-		{label: "vlb.listener.get/lb-missing", product: routes.ProductVLB, version: "v2", parts: []string{"{project}", "loadBalancers", "{lb}", "listeners", "{id}"}, primary: "id",
+		{label: "vlb.listener.get/lb-missing", allow: evidenceAllowMessage, product: routes.ProductVLB, version: "v2", parts: []string{"{project}", "loadBalancers", "{lb}", "listeners", "{id}"}, primary: "id",
 			random: map[string]evidenceRandom{"lb": lbRandom, "id": {p.lbListener, "lis-"}}},
-		{label: "vlb.listener.get/lb-present", product: routes.ProductVLB, version: "v2", parts: []string{"{project}", "loadBalancers", "{lb}", "listeners", "{id}"}, primary: "id",
+		{label: "vlb.listener.get/lb-present", allow: evidenceAllowMessage, product: routes.ProductVLB, version: "v2", parts: []string{"{project}", "loadBalancers", "{lb}", "listeners", "{id}"}, primary: "id",
 			real: map[string]string{"lb": p.lb}, random: map[string]evidenceRandom{"id": {p.lbListener, "lis-"}}},
-		{label: "vlb.pool.get/lb-missing", product: routes.ProductVLB, version: "v2", parts: []string{"{project}", "loadBalancers", "{lb}", "pools", "{id}"}, primary: "id",
+		{label: "vlb.pool.get/lb-missing", allow: evidenceAllowMessage, product: routes.ProductVLB, version: "v2", parts: []string{"{project}", "loadBalancers", "{lb}", "pools", "{id}"}, primary: "id",
 			random: map[string]evidenceRandom{"lb": lbRandom, "id": {p.lbPool, "pool-"}}},
-		{label: "vlb.pool.get/lb-present", product: routes.ProductVLB, version: "v2", parts: []string{"{project}", "loadBalancers", "{lb}", "pools", "{id}"}, primary: "id",
+		{label: "vlb.pool.get/lb-present", allow: evidenceAllowMessage, product: routes.ProductVLB, version: "v2", parts: []string{"{project}", "loadBalancers", "{lb}", "pools", "{id}"}, primary: "id",
 			real: map[string]string{"lb": p.lb}, random: map[string]evidenceRandom{"id": {p.lbPool, "pool-"}}},
-		{label: "monitor.synthetic.quota.get", product: routes.ProductMonitor, parts: []string{"billing-api", "v1", "synthetic", "quota"}},
-		{label: "monitor.synthetic.detail.get", product: routes.ProductMonitor, parts: []string{"billing-api", "v2", "synthetic", "{id}", "quota-detail"}, primary: "id",
+		{label: "monitor.synthetic.quota.get", allow: evidenceAllowQuota, product: routes.ProductMonitor, parts: []string{"billing-api", "v1", "synthetic", "quota"}},
+		{label: "monitor.synthetic.detail.get", allow: evidenceAllowDetail, product: routes.ProductMonitor, parts: []string{"billing-api", "v2", "synthetic", "{id}", "quota-detail"}, primary: "id",
 			random: map[string]evidenceRandom{"id": {"", ""}}},
-		{label: "iam.serviceaccount.get", product: routes.ProductDashboard, version: "accounts-api/v1", parts: []string{"service-accounts", "{id}"}, primary: "id",
+		{label: "iam.serviceaccount.get", allow: evidenceAllowSA, product: routes.ProductDashboard, version: "accounts-api/v1", parts: []string{"service-accounts", "{id}"}, primary: "id",
 			random: map[string]evidenceRandom{"id": {p.serviceAccount, ""}}},
 	}
 }
 
 func (s evidenceSpec) build(endpoints routes.Endpoints, project string) (evidenceRoute, bool) {
 	values := map[string]string{"project": project}
-	shapes := map[string]string{}
 	var probes []string
+	var target, prefix string
 	for token, value := range s.real {
 		if value == "" {
 			return evidenceRoute{Label: s.label, Template: strings.Join(s.parts, "/")}, false
@@ -258,10 +281,12 @@ func (s evidenceSpec) build(endpoints routes.Endpoints, project string) (evidenc
 		values[token] = value
 	}
 	for token, random := range s.random {
-		id, shape := evidenceRandomID(random.exemplar, random.fallback)
+		id, source := evidenceRandomID(random.exemplar, random.fallback)
 		values[token] = id
-		shapes[token] = shape
 		probes = append(probes, id)
+		if token == s.primary {
+			target, prefix = id, source
+		}
 	}
 	parts := make([]string, len(s.parts))
 	for i, part := range s.parts {
@@ -280,10 +305,21 @@ func (s evidenceSpec) build(endpoints routes.Endpoints, project string) (evidenc
 		Label:       s.label,
 		Template:    template,
 		URL:         routes.URL(endpoints, route),
-		IDShape:     shapes[s.primary],
+		Prefix:      prefix,
+		TargetID:    target,
 		Probes:      probes,
 		Speculative: s.speculative,
+		Allow:       s.allow,
 	}, true
+}
+
+func evidenceOptions(next http.RoundTripper, cacheDir string) (*evidenceGuard, []vngcloud.LoadOption) {
+	guard := &evidenceGuard{next: next}
+	opts := []vngcloud.LoadOption{vngcloud.WithRegion(evidenceRegion), vngcloud.WithRetry(0, 0), vngcloud.WithTransport(guard)}
+	if cacheDir != "" {
+		opts = append(opts, vngcloud.WithTokenCache(cacheDir))
+	}
+	return guard, opts
 }
 
 type evidenceEndpoints struct {
@@ -302,21 +338,12 @@ func TestLiveEvidence404(t *testing.T) {
 	if os.Getenv("VNGCLOUD_LIVE_EVIDENCE") != "1" {
 		t.Skip("set VNGCLOUD_LIVE_EVIDENCE=1 and VNGCLOUD_EVIDENCE_OUT=<file in a 0700 directory> to run the read-only 404 evidence probe")
 	}
-	outPath, err := evidenceOutputPath(os.Getenv("VNGCLOUD_EVIDENCE_OUT"))
+	out, err := evidenceOpenOutput(os.Getenv("VNGCLOUD_EVIDENCE_OUT"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := os.OpenFile(outPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // outPath passed evidenceOutputPath: absolute, inside a 0700 directory
-	if err != nil {
-		t.Fatal("cannot create the evidence file; it must not exist yet")
-	}
 	written := false
-	defer func() {
-		_ = out.Close()
-		if !written {
-			_ = os.Remove(outPath) //nolint:gosec // outPath passed evidenceOutputPath
-		}
-	}()
+	defer func() { out.Close(written) }()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
@@ -331,7 +358,15 @@ func TestLiveEvidence404(t *testing.T) {
 		return values, failure
 	}
 
-	cfg, err := vngcloud.LoadConfig(ctx, vngcloud.WithRegion(evidenceRegion))
+	cacheDir := ""
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		cacheDir = filepath.Join(home, ".vngcloud", "cache")
+	}
+	realTransport := http.DefaultTransport
+	http.DefaultTransport = evidenceRefuse{}
+	t.Cleanup(func() { http.DefaultTransport = realTransport })
+	_, options := evidenceOptions(realTransport, cacheDir)
+	cfg, err := vngcloud.LoadConfig(ctx, options...)
 	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
 	}
@@ -340,7 +375,7 @@ func TestLiveEvidence404(t *testing.T) {
 		t.Fatal("the evidence probe runs in hcm-3 only")
 	}
 	if err := cfg.Authenticate(scopeCtx); err != nil {
-		t.Fatalf("Authenticate: %v", err)
+		t.Fatal("the token cache is empty or stale and this probe never logs in; run any CLI read once, then retry")
 	}
 	project, err := client.RequireProjectID(scopeCtx)
 	if err != nil || core.CheckPathID("evidence", "project", project) != nil {
@@ -360,8 +395,9 @@ func TestLiveEvidence404(t *testing.T) {
 		if !ok {
 			result = evidenceResult{Route: route, Note: "skipped: no existing parent or scope for this variant"}
 		} else {
+			known = append(known, evidenceCores(route.Probes)...)
 			probeCtx, probeCancel := context.WithTimeout(scopeCtx, 30*time.Second)
-			result = probeEvidence(probeCtx, client, route, credentials, known)
+			result = probeEvidence(probeCtx, client, route, credentials)
 			probeCancel()
 		}
 		if result.Note != "" {
@@ -373,13 +409,93 @@ func TestLiveEvidence404(t *testing.T) {
 	}
 
 	final, err := credentials()
-	if err != nil || evidenceLeaks(final, report.String()) {
-		t.Fatal("evidence withheld: credential screen failed")
+	if err != nil || evidenceLeaks(final, report.String()) || evidenceContains(report.String(), known) {
+		t.Fatal("evidence withheld: credential or ID screen failed")
 	}
-	if _, err := out.WriteString(report.String()); err != nil {
+	if _, err := out.file.WriteString(report.String()); err != nil {
 		t.Fatal("cannot write the evidence file")
 	}
 	written = true
+}
+
+var evidenceUUIDAny = regexp.MustCompile(`(?i)` + evidenceUUIDPart)
+
+func evidenceCores(ids []string) []string {
+	var out []string
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		out = append(out, id)
+		if match := evidenceUUIDAny.FindString(id); match != "" && match != id {
+			out = append(out, match)
+		}
+	}
+	return out
+}
+
+type evidenceFakeServer struct {
+	t       *testing.T
+	mu      sync.Mutex
+	seen    []string
+	methods []string
+}
+
+func (f *evidenceFakeServer) RoundTrip(req *http.Request) (*http.Response, error) {
+	f.mu.Lock()
+	f.methods = append(f.methods, req.Method)
+	f.seen = append(f.seen, req.URL.Host+req.URL.Path+"?"+req.URL.RawQuery)
+	f.mu.Unlock()
+	if req.Header.Get("Cookie") != "" {
+		f.t.Errorf("cookie sent to %s", req.URL.Host)
+	}
+	header := http.Header{"Content-Type": {"application/json"}, "Set-Cookie": {"session=abc"}}
+	return &http.Response{StatusCode: http.StatusInternalServerError, Header: header, Body: io.NopCloser(strings.NewReader(`{}`)), Request: req}, nil
+}
+
+func TestEvidenceDiscoveryIsGetOnlyCookieFreeAndWithoutRetries(t *testing.T) {
+	fake := &evidenceFakeServer{t: t}
+	guard, options := evidenceOptions(fake, "")
+	options = append(options, vngcloud.WithStaticToken("static-token-1"), vngcloud.WithProjectID("project-1"))
+	cfg, err := vngcloud.NewConfig(options...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parents := evidenceDiscover(context.Background(), cfg)
+	if parents != (evidenceParents{}) {
+		t.Fatalf("failed reads produced parents: %s", parents.summary())
+	}
+	if len(fake.seen) < 10 {
+		t.Fatalf("discovery sent only %d requests", len(fake.seen))
+	}
+	for _, method := range fake.methods {
+		if method != http.MethodGet {
+			t.Fatalf("discovery sent %s", method)
+		}
+	}
+	unique := map[string]bool{}
+	for _, url := range fake.seen {
+		if unique[url] {
+			t.Fatalf("request repeated, so retries are on: %s", url)
+		}
+		unique[url] = true
+	}
+	if len(guard.methods) != len(fake.seen) || guard.cookies != 0 {
+		t.Fatalf("guard saw %d of %d requests, %d cookies", len(guard.methods), len(fake.seen), guard.cookies)
+	}
+}
+
+func TestEvidenceUnsafeParentIDsAreDropped(t *testing.T) {
+	items := []string{".."}
+	for _, bad := range []string{"..", "a/b", "a?b", "", "%2e%2e"} {
+		items[0] = bad
+		if got := evidenceFirstID(items, nil, func(s string) string { return s }); got != "" {
+			t.Fatalf("%q kept as %q", bad, got)
+		}
+	}
+	if got := evidenceFirstID([]string{"net-1"}, nil, func(s string) string { return s }); got != "net-1" {
+		t.Fatalf("valid ID dropped: %q", got)
+	}
 }
 
 func TestEvidence404SpecsBuildReadOnlyRoutes(t *testing.T) {
