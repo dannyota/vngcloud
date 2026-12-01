@@ -365,7 +365,7 @@ func TestLiveEvidence404(t *testing.T) {
 	realTransport := http.DefaultTransport
 	http.DefaultTransport = evidenceRefuse{}
 	t.Cleanup(func() { http.DefaultTransport = realTransport })
-	_, options := evidenceOptions(realTransport, cacheDir)
+	_, options := evidenceOptions(evidenceTransport(realTransport), cacheDir)
 	cfg, err := vngcloud.LoadConfig(ctx, options...)
 	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)

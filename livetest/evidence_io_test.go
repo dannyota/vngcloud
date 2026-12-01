@@ -1,13 +1,19 @@
 package livetest_test
 
 import (
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
+	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"danny.vn/vngcloud/internal/core"
@@ -54,6 +60,19 @@ func (g *evidenceGuard) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 	}
 	return resp, err
+}
+
+func evidenceTransport(base http.RoundTripper) *http.Transport {
+	var transport *http.Transport
+	if typed, ok := base.(*http.Transport); ok {
+		transport = typed.Clone()
+	} else {
+		transport = &http.Transport{Proxy: http.ProxyFromEnvironment}
+	}
+	transport.DisableKeepAlives = true
+	transport.ForceAttemptHTTP2 = false
+	transport.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
+	return transport
 }
 
 type evidenceRefuse struct{}
@@ -220,3 +239,60 @@ func TestEvidenceSafeIDRefusesPathTricks(t *testing.T) {
 type evidenceTripFunc func(*http.Request) (*http.Response, error)
 
 func (f evidenceTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestEvidenceTransportUsesAFreshConnectionPerRequest(t *testing.T) {
+	for _, secure := range []bool{false, true} {
+		t.Run(map[bool]string{false: "http", true: "https"}[secure], func(t *testing.T) {
+			var accepted atomic.Int32
+			var protocols []string
+			var mu sync.Mutex
+			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				protocols = append(protocols, r.Proto)
+				mu.Unlock()
+				_, _ = w.Write([]byte("{}"))
+			}))
+			server.Config.ConnState = func(conn net.Conn, state http.ConnState) {
+				if state == http.StateNew {
+					accepted.Add(1)
+				}
+			}
+			if secure {
+				server.EnableHTTP2 = true
+				server.StartTLS()
+			} else {
+				server.Start()
+			}
+			t.Cleanup(server.Close)
+			transport := evidenceTransport(http.DefaultTransport)
+			if secure {
+				pool := x509.NewCertPool()
+				pool.AddCert(server.Certificate())
+				transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+			}
+			t.Cleanup(transport.CloseIdleConnections)
+			guard := &evidenceGuard{next: transport}
+			const requests = 4
+			for i := range requests {
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/r/"+strconv.Itoa(i), nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp, err := guard.RoundTrip(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, _ = io.Copy(io.Discard, resp.Body)
+				_ = resp.Body.Close()
+			}
+			if got := accepted.Load(); got != requests {
+				t.Fatalf("%d connections for %d requests", got, requests)
+			}
+			for _, proto := range protocols {
+				if proto != "HTTP/1.1" {
+					t.Fatalf("protocol %s", proto)
+				}
+			}
+		})
+	}
+}
