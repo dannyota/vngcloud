@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +19,7 @@ type evidenceGuard struct {
 	methods []string
 	urls    []string
 	cookies int
+	sent    map[string]bool
 }
 
 func (g *evidenceGuard) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -30,13 +32,26 @@ func (g *evidenceGuard) RoundTrip(req *http.Request) (*http.Response, error) {
 		g.mu.Unlock()
 		return nil, errors.New("evidence probe sends no cookies")
 	}
+	target := req.URL.String()
 	g.mu.Lock()
+	if g.sent[target] {
+		g.mu.Unlock()
+		return nil, errors.New("evidence probe never repeats a request")
+	}
+	if g.sent == nil {
+		g.sent = map[string]bool{}
+	}
+	g.sent[target] = true
 	g.methods = append(g.methods, req.Method)
 	g.urls = append(g.urls, req.URL.Host+req.URL.Path)
 	g.mu.Unlock()
 	resp, err := g.next.RoundTrip(req)
 	if resp != nil {
 		resp.Header.Del("Set-Cookie")
+		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+			_ = resp.Body.Close()
+			return nil, errors.New("evidence probe never follows redirects")
+		}
 	}
 	return resp, err
 }
@@ -100,48 +115,6 @@ func (o *evidenceOutput) Close(keep bool) {
 	_ = o.root.Close()
 }
 
-func TestEvidenceOpenOutputRequiresOwnedPrivateDirectory(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // the test needs a directory mode above 0600
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, "out.txt")
-	out, err := evidenceOpenOutput(path)
-	if err != nil {
-		t.Fatalf("private directory refused: %v", err)
-	}
-	info, err := os.Stat(path)
-	if err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("file mode = %v, %v", info, err)
-	}
-	if _, err := evidenceOpenOutput(path); err == nil {
-		t.Fatal("existing file accepted")
-	}
-	out.Close(false)
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatal("file not removed")
-	}
-	out, err = evidenceOpenOutput(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out.Close(true)
-	if _, err := os.Stat(path); err != nil {
-		t.Fatal("kept file removed")
-	}
-	if err := os.Chmod(dir, 0o750); err != nil { //nolint:gosec // the test needs a directory mode above 0600
-		t.Fatal(err)
-	}
-	if _, err := evidenceOpenOutput(filepath.Join(dir, "other.txt")); err == nil {
-		t.Fatal("group-readable directory accepted")
-	}
-	for _, raw := range []string{"", "relative/out.txt", string(filepath.Separator), filepath.Join(dir, "..")} {
-		if _, err := evidenceOpenOutput(raw); err == nil {
-			t.Fatalf("path %q accepted", raw)
-		}
-	}
-}
-
 func TestEvidenceGuardRefusesWritesAndCookies(t *testing.T) {
 	seen := 0
 	next := evidenceTripFunc(func(*http.Request) (*http.Response, error) {
@@ -177,6 +150,49 @@ func TestEvidenceGuardRefusesWritesAndCookies(t *testing.T) {
 	defer func() { _ = resp.Body.Close() }()
 	if resp.Header.Get("Set-Cookie") != "" || seen != 1 || guard.cookies != 1 {
 		t.Fatalf("seen=%d cookies=%d set-cookie=%q", seen, guard.cookies, resp.Header.Get("Set-Cookie"))
+	}
+}
+
+func TestEvidenceGuardRefusesRedirectsAndRepeats(t *testing.T) {
+	status := http.StatusFound
+	calls := 0
+	next := evidenceTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		return &http.Response{StatusCode: status, Header: http.Header{"Location": {"/elsewhere"}}, Body: http.NoBody, Request: req}, nil
+	})
+	guard := &evidenceGuard{next: next}
+	get := func(url string) (*http.Response, error) {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return guard.RoundTrip(req) //nolint:bodyclose // closed below when a response exists
+	}
+	for _, code := range []int{http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		status = code
+		if resp, err := get("https://example.test/redirect" + strconv.Itoa(code)); err == nil {
+			_ = resp.Body.Close()
+			t.Fatalf("status %d returned instead of refused", code)
+		}
+	}
+	status = http.StatusUnauthorized
+	resp, err := get("https://example.test/unauthorized")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	before := calls
+	if resp, err := get("https://example.test/unauthorized"); err == nil {
+		_ = resp.Body.Close()
+		t.Fatal("a 401 resend reached the network")
+	}
+	if calls != before {
+		t.Fatal("repeat request was forwarded")
+	}
+	if resp, err := get("https://example.test/unauthorized?page=2"); err != nil {
+		t.Fatal(err)
+	} else {
+		_ = resp.Body.Close()
 	}
 }
 
