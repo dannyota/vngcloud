@@ -12,10 +12,12 @@ Owner scope decision: the core mechanisms, a read-only live evidence sweep, and 
 - [ ] Backlog: the other paths of rows 8, 9, 13 to 15, 17 to 21, 23 to 25, with the evidence each needs, and these paths the high-risk batch left fail-closed:
   - Bind created IDs and discovered project provenance in the compute and volume pending-create waits (row 6).
   - Read IAM service-account absence as a typed `NOT_FOUND_SA` result; the SDK withholds IAM error bodies, so CLI cleanup reports any 404 as unconfirmed (row 17).
-  - Bind the GLB preflights and guards (GL-02, GL-12, GL-14) and their DELETE writes with a target lock and bound sources.
-  - Bind the VKS cluster DELETE with a target lock and declared empty success.
+  - Move the GLB region, package and group-detail guard reads (GL-02, GL-12, GL-14) to decision reads with bound sources; the GLB DELETEs and their confirmations are already guarded.
+  - Capture the GLB pool group-list reply after an accepted pool DELETE in an authorized live run, so `delete-pool` can settle on that route's rule instead of ending `NotSettled`.
+  - Record the HTTP status of the vLB busy and in-use refusals in a live run; the refusal rules assume 400 or 409.
   - Move the vLB create and resize waits, the remaining vLB child waits, and the vLB guard reads to decision reads; vLB listener and pool 404s under a present load balancer are unobserved.
-  - Move the NAT, private endpoint, and monitor quota guard reads to decision mode with target locks.
+  - Move the NAT and private endpoint guard reads, and the monitor quota create, renew and quote reads, to decision mode with target locks.
+  - Add a clock seam to the IAM token source so token-expiry tests (GLB rotation) need no real wait.
 
 | Row | Changes | Focused test and gate |
 |-|-|-|
